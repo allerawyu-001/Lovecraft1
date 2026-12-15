@@ -255,24 +255,104 @@ async function loadInvites() {
   const { invitations } = await api("admin-invitations", { action: "list", experienceId: id }).catch((e) => { say(e.message); return { invitations: [] }; });
   if (current?.id !== id) return;
   $("inviteList").textContent = "";
+  if (invitations.length === 0) {
+    const empty = document.createElement("li");
+    empty.textContent = "No private links created yet for this experience.";
+    empty.style.color = "rgba(243,233,230,0.8)";
+    $("inviteList").append(empty);
+    return;
+  }
   for (const item of invitations) {
     const row = document.createElement("li");
+    row.className = "invite-card";
+    Object.assign(row.style, {
+      background: "var(--white)",
+      color: "var(--plum)",
+      padding: "12px 14px",
+      borderRadius: "10px",
+      margin: "8px 0",
+      border: "1px solid var(--soft)",
+      display: "flex",
+      flexDirection: "column",
+      gap: "6px"
+    });
+
+    const topRow = document.createElement("div");
+    Object.assign(topRow.style, { display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" });
+
+    const statusBadge = document.createElement("span");
+    const isAct = item.status === "active";
+    statusBadge.textContent = item.status.toUpperCase();
+    Object.assign(statusBadge.style, {
+      font: "700 .75rem 'Noto Sans',sans-serif",
+      padding: "2px 8px",
+      borderRadius: "12px",
+      background: isAct ? "#d4edda" : "#f8d7da",
+      color: isAct ? "#155724" : "#721c24"
+    });
+
+    const dates = document.createElement("small");
+    const createdStr = new Date(item.createdAt).toLocaleDateString();
+    const expiresStr = new Date(item.expiresAt).toLocaleDateString();
     const extra = [
-      item.lastUsedAt ? "opened" : null,
-      item.journeyStage && item.journeyStage !== "connection" ? `stage: ${item.journeyStage}` : null,
-      item.listened ? "played" : null
-    ].filter(Boolean).join(", ");
-    row.textContent = `Link made ${new Date(item.createdAt).toLocaleDateString()}: ${item.status}${extra ? ` (${extra})` : ""} `;
-    if (item.status === "active") {
-      const button = Object.assign(document.createElement("button"), { type: "button", textContent: "Revoke" });
-      button.onclick = once(async () => {
-        if (!await askConfirm("Revoke this link? It will stop working immediately.", "Revoke link")) return;
+      item.lastUsedAt ? "Opened" : null,
+      item.journeyStage && item.journeyStage !== "connection" ? `Stage: ${item.journeyStage}` : null,
+      item.listened ? "Played message" : null
+    ].filter(Boolean).join(" • ");
+    dates.textContent = `Created: ${createdStr} | Expires: ${expiresStr}${extra ? ` | ${extra}` : ""}`;
+    Object.assign(dates.style, { color: "#666", fontSize: "0.82rem" });
+
+    topRow.append(statusBadge, dates);
+    row.append(topRow);
+
+    const actionsRow = document.createElement("div");
+    Object.assign(actionsRow.style, { display: "flex", gap: "8px", marginTop: "4px" });
+
+    if (isAct) {
+      const copyLinkBtn = document.createElement("button");
+      copyLinkBtn.type = "button";
+      copyLinkBtn.textContent = "Copy Link";
+      Object.assign(copyLinkBtn.style, { minHeight: "36px", padding: "4px 12px", fontSize: "0.85rem" });
+      copyLinkBtn.onclick = async () => {
+        // Since admin-invitations list does not return the raw token (it is hashed),
+        // if this is the newly created link still in #link, copy that; otherwise inform creator.
+        const currentLinkVal = $("link").value;
+        if (currentLinkVal && currentLinkVal.includes("invite=")) {
+          try {
+            await navigator.clipboard.writeText(currentLinkVal);
+            copyLinkBtn.textContent = "Copied!";
+            setTimeout(() => { copyLinkBtn.textContent = "Copy Link"; }, 2500);
+            say("Invitation link copied to clipboard.");
+          } catch {
+            say("Select and copy the link from the box above.");
+          }
+        } else {
+          say("For security, raw invitation tokens are never stored once generated. Use the link shown immediately upon creation or generate a new link.");
+        }
+      };
+      actionsRow.append(copyLinkBtn);
+
+      const revokeBtn = document.createElement("button");
+      revokeBtn.type = "button";
+      revokeBtn.textContent = "Revoke Link";
+      Object.assign(revokeBtn.style, { minHeight: "36px", padding: "4px 12px", fontSize: "0.85rem", borderColor: "#c82333", color: "#c82333" });
+      revokeBtn.onclick = once(async () => {
+        if (!await askConfirm("Revoke this invitation link? It will immediately stop working for the recipient.", "Revoke Link")) return;
         await api("admin-invitations", { action: "revoke", invitationId: item.invitationId });
         $("linkBox").hidden = true;
+        say("Invitation link revoked successfully.");
         await loadInvites();
       });
-      row.append(button);
+      actionsRow.append(revokeBtn);
+    } else {
+      const infoSpan = document.createElement("span");
+      infoSpan.textContent = item.status === "revoked" ? "This link has been revoked and is inactive." : "This link has expired.";
+      infoSpan.style.fontSize = "0.85rem";
+      infoSpan.style.color = "#666";
+      actionsRow.append(infoSpan);
     }
+
+    row.append(actionsRow);
     $("inviteList").append(row);
   }
 }
