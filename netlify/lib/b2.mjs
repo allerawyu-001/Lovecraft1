@@ -52,7 +52,7 @@ export function s3Client() {
   cachedClient = new S3Client({
     region: cfg.region,
     endpoint: cfg.endpoint,
-    forcePathStyle: true,
+    forcePathStyle: false, // Backblaze B2 S3 API requires virtual-hosted style (bucket.endpoint)
     // Keep browser presigned PUT URLs free of extra x-amz-checksum-* query params unsupported by B2 CORS PUTs.
     requestChecksumCalculation: "WHEN_REQUIRED",
     responseChecksumValidation: "WHEN_REQUIRED",

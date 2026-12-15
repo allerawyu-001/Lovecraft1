@@ -2,7 +2,10 @@
   "CORSRules": [
     {
       "AllowedOrigins": [
-        "https://your-site.netlify.app"
+        "https://endearing-sundae-3e53e3.netlify.app",
+        "https://*.netlify.app",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
       ],
       "AllowedMethods": [
         "PUT",
@@ -10,12 +13,12 @@
         "HEAD"
       ],
       "AllowedHeaders": [
-        "content-type",
-        "x-amz-date",
-        "x-amz-content-sha256"
+        "*"
       ],
       "ExposeHeaders": [
-        "ETag"
+        "ETag",
+        "x-amz-request-id",
+        "x-amz-id-2"
       ],
       "MaxAgeSeconds": 3600
     }
