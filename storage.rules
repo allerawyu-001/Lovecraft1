@@ -1,0 +1,10 @@
+rules_version = '2';
+// No browser may read or write through the Firebase SDKs or download tokens.
+// Access is only by short-lived signed URLs issued by the server after its own checks.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

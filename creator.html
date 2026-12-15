@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex"><meta name="theme-color" content="#4B1938"><title>LOVECRAFT Creator</title>
+</head>
+<body data-view="signin">
+<p class="brand">LOVECRAFT</p>
+<p id="msg" role="alert"></p>
+<form id="signin">
+  <h1>Creator sign in</h1>
+  <label>Email<input name="email" type="email" autocomplete="username" required></label>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="gold" type="submit" data-auth-action="signin">Sign in</button>
+  <button type="submit" data-auth-action="initialize">First-time creator setup</button>
+  <small>Use first-time setup only for the single Firebase account you created for LOVECRAFT. Public registration is not available.</small>
+</form>
+<main id="app" hidden>
+  <section data-tab="home">
+    <h1 id="greeting">Welcome back</h1>
+    <article class="card"><h2 id="homeTitle">Your New Year Surprise ❤️</h2><p>Occasion: <span id="homeOccasion">New Year 2027</span></p><p>Status: <strong id="homeStatus">Not started</strong></p><div class="row"><button type="button" class="gold" id="continueBtn">Create experience</button><button type="button" id="newExpBtn" hidden>New experience</button></div></article>
+    <div id="others"></div>
+  </section>
+  <section data-tab="create" hidden>
+    <h1>Create</h1>
+    <nav class="steps" aria-label="Editor sections"><button type="button" data-step="details">Her details</button><button type="button" data-step="journey">The journey</button><button type="button" data-step="message">Your message</button><button type="button" data-step="publish">Publish</button></nav>
+    <p id="saveState" role="status"></p>
+    <form id="editor">
+      <fieldset data-panel="details"><label>Her name<input name="recipientName" maxlength="60" ></label><label>Affectionate name<input name="affectionateName" maxlength="30" placeholder="Habibti"></label><label>Occasion<input name="occasion" maxlength="60" placeholder="New Year 2027"></label><label>Introductory note (optional)<textarea name="introNote" rows="3"></textarea><small>Background for the AI. She does not see it.</small></label></fieldset>
+      <fieldset data-panel="journey" hidden>
+        <ul class="fixed"><li>Gentle Companion personality</li><li>Everyday, Gwoza-influenced Hausa</li><li>Safety and identity rules</li></ul><small>These are always on.</small>
+        <label>Hausa and English<select name="codeSwitching"><option value="follow_her">Follow her lead</option><option value="mostly_hausa">Mostly Hausa</option><option value="balanced">Balanced</option></select></label>
+        <label>Playfulness<select name="playfulness"><option value="moderate">Moderate</option><option value="gentle">Gentle</option></select></label>
+        <label>Mystery about who prepared this<select name="mystery"><option value="subtle">Light hints</option><option value="quiet">No hints until the surprise</option></select></label>
+        <label>Conversation guidance (optional)<textarea name="guidance" rows="3"></textarea><small>For example: keep it unhurried.</small></label>
+        <label>Topics or memories to avoid<textarea name="topicsToAvoid" rows="3"></textarea><small>One per line, up to 15.</small></label>
+        <label>True things about her (optional)<textarea name="personalFacts" rows="3"></textarea><small>One per line. The AI may mention these, and some could reveal who you are.</small></label>
+      </fieldset>
+    </form>
+    <div data-panel="message" hidden><h2>Your message</h2><p>Your voice and photos are managed in My Message.</p><button type="button" class="gold" id="openStudio">Open My Message</button></div>
+    <div data-panel="publish" hidden>
+      <h2>Summary</h2><dl id="summary"></dl>
+      <div class="row"><button type="button" id="previewBtn">Preview</button></div>
+      <div id="preview" hidden><p>Preview only: no link, microphone or AI is used. It shows the visual design, not a conversation.</p>
+        <div class="row"><button type="button" data-preview="welcome">Welcome</button><button type="button" data-preview="call">Conversation</button><button type="button" data-preview="ready">Final screen</button></div>
+        <iframe title="Recipient preview" id="frame" inert tabindex="-1"></iframe></div>
+      <div class="row"><button type="button" id="publishBtn" class="gold">Publish</button><button type="button" id="disableBtn">Disable experience</button><button type="button" id="deleteBtn">Delete experience</button></div>
+      <div id="invites" hidden><h2>Private link</h2><button type="button" id="inviteBtn" class="gold">Create private link</button>
+        <div id="linkBox" hidden><p>Copy this now. It cannot be shown again.</p><input id="link" readonly aria-label="Private link"><button type="button" id="copyBtn">Copy link</button></div>
+        <ul id="inviteList"></ul></div>
+    </div>
+    <div class="savebar"><button type="button" id="saveBtn" class="gold">Save</button></div>
+  </section>
+  <section data-tab="message" hidden id="studio"></section>
+  <section data-tab="settings" hidden><h1>Settings</h1>
+    <p>Signed in as <strong id="email"></strong></p>
+    <label>Private links expire after (days)<input id="days" type="number" min="1" max="90" value="30"></label>
+    <h2>Privacy</h2><p>Microphone audio is not saved by this app, and no transcripts are kept. Conversations and the details you enter here are processed by Google’s Gemini service; check Google’s data terms for your billing plan. Details are stored in your Firebase project.</p>
+    <button type="button" id="signOutBtn">Sign out</button>
+  </section>
+  <nav class="tabs" aria-label="Sections"><button type="button" data-go="home">Home</button><button type="button" data-go="create">Create</button><button type="button" data-go="message">My Message</button><button type="button" data-go="settings">Settings</button></nav>
+</main>
+<script type="module" src="/src/creator.js"></script>
+</body>
+</html>

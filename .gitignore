@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.netlify
+
+.env.*
+!.env.example
+*serviceAccount*.json
+*firebase-adminsdk*.json

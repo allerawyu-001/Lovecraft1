@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#4B1938" />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="referrer" content="no-referrer" />
+  <title>LOVECRAFT</title>
+</head>
+<body data-screen="loading" data-state="ready">
+  <div class="particles" aria-hidden="true"><i style="--x:9%;--y:17%;--d:9s"></i><i style="--x:46%;--y:70%;--d:10s"></i><i style="--x:83%;--y:33%;--d:11s"></i><i style="--x:20%;--y:86%;--d:12s"></i><i style="--x:57%;--y:49%;--d:13s"></i><i style="--x:94%;--y:12%;--d:9s"></i><i style="--x:31%;--y:65%;--d:10s"></i><i style="--x:68%;--y:28%;--d:11s"></i><i style="--x:5%;--y:81%;--d:12s"></i><i style="--x:42%;--y:44%;--d:13s"></i><i style="--x:79%;--y:7%;--d:9s"></i><i style="--x:16%;--y:60%;--d:10s"></i></div>
+  <main>
+    <section class="screen" data-for="loading"><p class="wordmark" tabindex="-1">LOVECRAFT</p><p role="status">One moment…</p></section>
+
+    <section class="screen" data-for="invalid"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">This link isn’t available</h1><p>Ask the person who sent it for a new one.</p></section>
+
+    <section class="screen" data-for="unreachable"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">We couldn’t open this yet</h1><p>Check your internet, then try again.</p><button id="reloadBtn" class="gold">Try again</button></section>
+
+    <section class="screen" data-for="welcome">
+      <p class="wordmark" tabindex="-1">LOVECRAFT</p>
+      <div class="orb small" aria-hidden="true"><b></b><b></b><b></b><span></span></div>
+      <p class="welcome-words" id="welcomeWords">Welcome, Habibti. Before we begin, I want you to know that this moment is not ordinary. There’s something special waiting for you. Are you ready?</p>
+      <div class="action">
+        <button id="listenBtn" class="quiet" hidden>Tap to listen</button>
+        <p id="welcomeStatus" role="status"></p>
+        <button id="beginBtn" class="gold" hidden>Begin Your Little Journey ❤️</button>
+        <p class="small" id="micNote" hidden>Next, your phone may ask to use the microphone so you can talk.</p>
+        <details class="privacy"><summary>Privacy</summary><p>Your microphone is used only during the conversation. This app does not save your audio or a transcript. Your voice is processed by Google’s Gemini service, which may keep it under Google’s own terms. The app keeps only how far you got, and when the link was used and the message played. The person who set this up may see that the link was opened.</p></details>
+      </div>
+    </section>
+
+    <section class="screen" data-for="call">
+      <header><p class="wordmark" tabindex="-1">LOVECRAFT</p><p class="sub">A little moment, just for you.</p></header>
+      <div class="orb" id="orb" aria-hidden="true"><b></b><b></b><b></b><span></span></div>
+      <div class="status" role="status"><span id="statusText">Ready when you are</span><span class="mic" id="micMeter" role="img" aria-label="Microphone off"><i></i><i></i><i></i><i></i><i></i></span></div>
+      <p id="hint"></p>
+      <div class="captions" id="captions" aria-live="polite" tabindex="0" aria-label="Captions"><p class="you" id="youText"></p><p class="ai" id="aiText"></p></div>
+      <button id="startBtn" class="gold">Start</button>
+      <button id="fallbackBtn" class="quiet" hidden>Go to your message without the conversation</button>
+      <button id="endBtn" class="quiet">End Journey</button>
+    </section>
+
+    <section class="screen" data-for="ready"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">A Message From Someone Special.</h1><p class="small" lang="ha">To, Habibti, yanzu ina ganin lokaci ya yi. Akwai wani saƙo na musamman da aka shirya miki. Ina so ki saurara da kyau. Wannan karon, za ki ji muryarsa da kanki. ❤️</p><div id="player"></div>
+      <div id="after" class="action" hidden><p class="welcome-words">Some moments are made to be remembered. ❤️</p><button id="talkBtn" class="quiet">Talk for a moment</button></div>
+      <details class="privacy"><summary>Privacy</summary><p>Your microphone is used only during the conversation. This app does not save your audio or a transcript. Your voice is processed by Google’s Gemini service, which may keep it under Google’s own terms. The app keeps only how far you got, and when the link was used and the message played. The person who set this up may see that the link was opened.</p></details>
+      <button id="readyEndBtn" class="quiet">End Journey</button></section>
+
+    <section class="screen" data-for="end"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">Until next time</h1><p>Your microphone is off and the call has ended.</p><button id="returnBtn" class="quiet">Come back in</button></section>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

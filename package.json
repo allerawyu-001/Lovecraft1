@@ -1,0 +1,23 @@
+{
+  "name": "lovecraft-netlify-voice-test",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "build": "vite build",
+    "start": "node server.js",
+    "preview": "vite preview",
+    "lint": "node --check server.js netlify/lib/*.mjs netlify/functions/*.mjs src/*.js"
+  },
+  "dependencies": {
+    "@google/genai": "^1.35.0",
+    "@types/express": "^5.0.6",
+    "express": "^5.3.0",
+    "firebase": "^13.5.1",
+    "firebase-admin": "^14.5.1"
+  },
+  "devDependencies": {
+    "vite": "^6.4.1"
+  }
+}

@@ -1,0 +1,64 @@
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[build.environment]
+  NODE_VERSION = "22"
+
+[functions]
+  external_node_modules = ["firebase-admin"]
+
+# Clean URLs. These are rewrites (200), not redirects, so the address bar and any #fragment stay intact.
+# Only these four paths are matched: /.netlify/functions/* is never rewritten, and there is deliberately
+# no catch-all (/* -> /index.html), so an API path can never fall through to the homepage.
+# Real files win over rewrites, so /creator.html and /journey.html keep working too.
+[[redirects]]
+  from = "/creator"
+  to = "/creator.html"
+  status = 200
+
+[[redirects]]
+  from = "/creator/"
+  to = "/creator.html"
+  status = 200
+
+[[redirects]]
+  from = "/journey"
+  to = "/journey.html"
+  status = 200
+
+[[redirects]]
+  from = "/journey/"
+  to = "/journey.html"
+  status = 200
+
+[[headers]]
+  for = "/creator*"
+  [headers.values]
+    X-Frame-Options = "DENY"
+    Cache-Control = "no-store"
+    Referrer-Policy = "no-referrer"
+
+# Stops other sites framing her page; the dashboard preview is same-origin.
+[[headers]]
+  for = "/"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+
+# The recipient journey (formerly served at /). Same-origin framing only: the dashboard preview uses it.
+[[headers]]
+  for = "/journey*"
+  [headers.values]
+    X-Frame-Options = "SAMEORIGIN"
+    Cache-Control = "no-store"
+
+# Report-only first: enforce a stricter CSP only after verifying Gemini Live,
+# Firebase Auth, signed media URLs and the recipient preview in production.
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy-Report-Only = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://storage.googleapis.com https://*.firebasestorage.app; media-src 'self' blob: data: https://storage.googleapis.com https://*.firebasestorage.app; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://storage.googleapis.com https://firebasestorage.googleapis.com https://*.googleapis.com; frame-src 'self'"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "no-referrer"
+    Permissions-Policy = "microphone=(self), camera=(), geolocation=()"

@@ -1,0 +1,8 @@
+{
+  "name": "LOVECRAFT",
+  "description": "LOVECRAFT creates meaningful, personal voice experiences: a gentle conversation, a message in a loved one's own voice, and cherished photographs.",
+  "permissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
