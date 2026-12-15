@@ -24,7 +24,7 @@ Not touched: Firebase auth, creator-init, all other functions, rules, journey/Ge
 `src/creator.js` no longer shows a bare "Request failed". It now reports a network failure, a missing server function (404, usually a deploy without functions), or the HTTP status. Sign-in, first-time setup and authorization logic are unchanged. No account-creation feature was added: public registration stays off by design.
 
 ## Follow-up: Firebase web API key
-The public Firebase web API key in `netlify/functions/experiences.mjs` is set to the key from the Firebase console for project `lovecraft-4852a`. The previous value differed by two transposed characters. It is a public identifier, not a secret, and needs no Netlify variable. The service-account variables (`FIREBASE_PRIVATE_KEY`, `FIREBASE_CLIENT_EMAIL`) remain server secrets in Netlify.
+The public Firebase web API key in `netlify/functions/experiences.mjs` is set to the key from the Firebase console for project `<firebase-project-id>`. The previous value differed by two transposed characters. It is a public identifier, not a secret, and needs no Netlify variable. The service-account variables (`FIREBASE_PRIVATE_KEY`, `FIREBASE_CLIENT_EMAIL`) remain server secrets in Netlify.
 
 ## Follow-up: sign-in no longer depends on Firebase Admin for its first call
 `experiences` answers `action: "config"` (the public web key) before the Firestore rate-limit step. Every other action is unchanged: it is still rate-limited and still requires the authorized creator. A 502 after this change comes from a later call (creator-init or the dashboard load), which narrows the cause to the server's Firebase Admin setup.
