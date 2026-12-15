@@ -58,7 +58,7 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    Content-Security-Policy-Report-Only = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://storage.googleapis.com https://*.firebasestorage.app; media-src 'self' blob: data: https://storage.googleapis.com https://*.firebasestorage.app; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://storage.googleapis.com https://firebasestorage.googleapis.com https://*.googleapis.com; frame-src 'self'"
+    Content-Security-Policy-Report-Only = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.backblazeb2.com https://storage.googleapis.com; media-src 'self' blob: data: https://*.backblazeb2.com https://storage.googleapis.com; connect-src 'self' https://*.backblazeb2.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://*.googleapis.com; frame-src 'self'"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
     Permissions-Policy = "microphone=(self), camera=(), geolocation=()"

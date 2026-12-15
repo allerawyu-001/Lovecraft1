@@ -6,6 +6,9 @@ import {
   setPersistence,
   browserLocalPersistence,
   signInWithEmailAndPassword,
+  sendPasswordResetEmail,
+  verifyPasswordResetCode,
+  confirmPasswordReset,
   signOut,
   onAuthStateChanged
 } from "firebase/auth";
@@ -29,6 +32,32 @@ export async function signInCreator(email, password) {
   await persistenceReady;
   const credential = await signInWithEmailAndPassword(firebaseAuth, String(email || "").trim(), String(password || ""));
   return credential.user;
+}
+
+export async function sendCreatorPasswordReset(email) {
+  const cleanEmail = String(email || "").trim();
+  const actionUrl = typeof window !== "undefined" ? `${window.location.origin}/creator` : null;
+  if (actionUrl) {
+    try {
+      await sendPasswordResetEmail(firebaseAuth, cleanEmail, { url: actionUrl, handleCodeInApp: true });
+      return;
+    } catch (error) {
+      // If the deployment domain has not been added to Firebase Authorized Domains yet,
+      // fall back cleanly to Firebase Auth's default hosted password-reset handler.
+      if (error?.code !== "auth/unauthorized-continue-uri" && error?.code !== "auth/invalid-continue-uri") {
+        throw error;
+      }
+    }
+  }
+  await sendPasswordResetEmail(firebaseAuth, cleanEmail);
+}
+
+export async function verifyCreatorResetCode(oobCode) {
+  return verifyPasswordResetCode(firebaseAuth, String(oobCode || "").trim());
+}
+
+export async function confirmCreatorPasswordReset(oobCode, newPassword) {
+  return confirmPasswordReset(firebaseAuth, String(oobCode || "").trim(), String(newPassword || ""));
 }
 
 export async function signOutCreator() {

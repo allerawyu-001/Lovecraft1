@@ -2,13 +2,22 @@
 import "./creator.css";
 import { createStudio } from "./studio.js";
 import { askConfirm } from "./confirm.js";
-import { firebaseAuth, signInCreator, signOutCreator, onAuthStateChanged } from "./firebase.js";
+import {
+  firebaseAuth,
+  signInCreator,
+  sendCreatorPasswordReset,
+  verifyCreatorResetCode,
+  confirmCreatorPasswordReset,
+  signOutCreator,
+  onAuthStateChanged
+} from "./firebase.js";
 
 const $ = (id) => document.getElementById(id);
 const editor = $("editor");
 const DRAFT = "lc-draft";
 const LISTS = ["topicsToAvoid", "personalFacts"];
-let currentUser = null, signingIn = false;
+const AUTH_FORMS = ["signin", "register", "forgot", "resetConfirm"];
+let currentUser = null, signingIn = false, activeResetCode = "";
 let experiences = [], current = null, dirty = false, edits = 0, busy = false;
 
 const say = (text = "") => {
@@ -16,13 +25,36 @@ const say = (text = "") => {
   if (text) $("msg").scrollIntoView?.({ behavior: "smooth", block: "nearest" });
 };
 
+function showAuthView(name, message = "") {
+  for (const id of AUTH_FORMS) $(id).hidden = id !== name;
+  $("authViews").hidden = false;
+  $("app").hidden = true;
+  document.body.dataset.view = "signin";
+  say(message);
+}
+
 function friendlyAuthError(error) {
   const code = error?.code || "";
-  if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found" || code === "auth/invalid-email") {
+  if (code === "auth/invalid-credential" || code === "auth/wrong-password") {
     return "Email or password is incorrect.";
   }
+  if (code === "auth/user-not-found") {
+    return "No account was found with that email address.";
+  }
+  if (code === "auth/invalid-email") {
+    return "Enter a valid email address.";
+  }
+  if (code === "auth/weak-password") {
+    return "Choose a stronger password (at least 8 characters).";
+  }
+  if (code === "auth/expired-action-code") {
+    return "This password reset link has expired. Request a new reset link.";
+  }
+  if (code === "auth/invalid-action-code") {
+    return "This password reset link is invalid or has already been used. Request a new reset link.";
+  }
   if (code === "auth/too-many-requests") {
-    return "Too many sign-in attempts. Wait a few minutes and try again.";
+    return "Too many attempts. Wait a few minutes and try again.";
   }
   if (code === "auth/user-disabled") {
     return "This Firebase account is disabled.";
@@ -30,7 +62,7 @@ function friendlyAuthError(error) {
   if (code === "auth/network-request-failed") {
     return "Can’t reach Firebase Authentication. Check your internet connection and try again.";
   }
-  return error?.message || "Sign-in failed.";
+  return error?.message || "Authentication failed.";
 }
 
 async function request(url, body, headers = {}) {
@@ -92,9 +124,7 @@ function signedOut(message = "") {
   editor.reset();
   for (const id of ["inviteList", "summary", "others"]) $(id).textContent = "";
   $("link").value = ""; $("linkBox").hidden = true;
-  $("app").hidden = true; $("signin").hidden = false;
-  document.body.dataset.view = "signin";
-  say(message);
+  showAuthView(activeResetCode ? "resetConfirm" : "signin", message);
 }
 
 const studio = createStudio($("studio"), (name, body) => api(name, body), (id, media) => {
@@ -265,7 +295,7 @@ async function enter(user) {
   currentUser = user;
   const list = await api("experiences", { action: "list" }); // proves authorisation before anything is shown
   experiences = list.experiences;
-  $("signin").hidden = true; $("app").hidden = false; say();
+  $("authViews").hidden = true; $("app").hidden = false; say();
   document.body.dataset.view = "app";
   const email = user.email || "creator";
   $("email").textContent = email;
@@ -299,7 +329,7 @@ $("signin").addEventListener("submit", async (event) => {
     if (event.submitter?.dataset.authAction === "initialize") {
       say("Securing your creator account…");
       const token = await user.getIdToken(true);
-      await fn("creator-init", {}, { Authorization: `Bearer ${token}` });
+      await fn("creator-init", { action: "initialize" }, { Authorization: `Bearer ${token}` });
     }
     await enter(user);
   } catch (error) {
@@ -309,6 +339,123 @@ $("signin").addEventListener("submit", async (event) => {
     buttons.forEach((b) => { b.disabled = false; });
   }
 });
+
+$("showRegisterBtn").onclick = () => {
+  const email = $("signin").elements.email.value.trim();
+  if (email && !$("register").elements.email.value) $("register").elements.email.value = email;
+  showAuthView("register");
+};
+$("backFromRegisterBtn").onclick = () => showAuthView("signin");
+
+$("register").addEventListener("submit", async (event) => {
+  event.preventDefault(); say();
+  const { email, password, confirm } = event.target.elements;
+  const cleanEmail = email.value.trim().toLowerCase();
+  if (password.value !== confirm.value) {
+    say("The two passwords do not match.");
+    confirm.focus();
+    return;
+  }
+  const btn = event.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  signingIn = true;
+  try {
+    say("Creating creator account…");
+    await fn("creator-init", { action: "register", email: cleanEmail, password: password.value });
+    const user = await signInCreator(cleanEmail, password.value);
+    password.value = "";
+    confirm.value = "";
+    await enter(user);
+  } catch (error) {
+    say(friendlyAuthError(error));
+  } finally {
+    signingIn = false;
+    btn.disabled = false;
+  }
+});
+
+$("forgotBtn").onclick = () => {
+  const email = $("signin").elements.email.value.trim();
+  if (email) $("forgot").elements.email.value = email;
+  showAuthView("forgot");
+};
+$("backFromForgotBtn").onclick = () => showAuthView("signin");
+
+$("forgot").addEventListener("submit", async (event) => {
+  event.preventDefault(); say();
+  const emailInput = event.target.elements.email;
+  const email = emailInput.value.trim();
+  const btn = event.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    await sendCreatorPasswordReset(email);
+    $("signin").elements.email.value = email;
+    showAuthView("signin", `Password reset email sent to ${email}. Check your inbox (and spam folder) and open the link to set a new password.`);
+  } catch (error) {
+    say(friendlyAuthError(error));
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+let resetTargetEmail = "";
+async function startPasswordResetFlow(oobCode) {
+  activeResetCode = oobCode;
+  $("resetFields").hidden = true;
+  $("resetInvalidRow").hidden = true;
+  $("resetAccountNote").textContent = "Checking password reset link…";
+  showAuthView("resetConfirm");
+  try {
+    resetTargetEmail = await verifyCreatorResetCode(oobCode);
+    $("resetAccountNote").textContent = `Account: ${resetTargetEmail}`;
+    $("resetFields").hidden = false;
+  } catch (error) {
+    activeResetCode = "";
+    $("resetAccountNote").textContent = "";
+    $("resetInvalidRow").hidden = false;
+    say(friendlyAuthError(error));
+  }
+}
+
+$("resetConfirm").addEventListener("submit", async (event) => {
+  event.preventDefault(); say();
+  const { password, confirm } = event.target.elements;
+  if (password.value !== confirm.value) {
+    say("The two passwords do not match.");
+    confirm.focus();
+    return;
+  }
+  const btn = event.target.querySelector("button[type=submit]");
+  btn.disabled = true;
+  try {
+    await confirmCreatorPasswordReset(activeResetCode, password.value);
+    activeResetCode = "";
+    password.value = "";
+    confirm.value = "";
+    history.replaceState(null, "", location.pathname);
+    await signOutCreator().catch(() => {});
+    if (resetTargetEmail) $("signin").elements.email.value = resetTargetEmail;
+    showAuthView("signin", "Your password has been changed. Sign in below with your new password.");
+  } catch (error) {
+    say(friendlyAuthError(error));
+    if (error?.code === "auth/expired-action-code" || error?.code === "auth/invalid-action-code") {
+      $("resetFields").hidden = true;
+      $("resetInvalidRow").hidden = false;
+    }
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+const cancelResetTo = (target) => {
+  activeResetCode = "";
+  history.replaceState(null, "", location.pathname);
+  if (resetTargetEmail && target === "forgot") $("forgot").elements.email.value = resetTargetEmail;
+  showAuthView(target);
+};
+$("backFromResetBtn").onclick = () => cancelResetTo("signin");
+$("backFromInvalidResetBtn").onclick = () => cancelResetTo("signin");
+$("requestNewResetBtn").onclick = () => cancelResetTo("forgot");
 
 for (const button of document.querySelectorAll("[data-go]")) button.onclick = () => tab(button.dataset.go);
 for (const button of document.querySelectorAll("[data-step]")) button.onclick = () => step(button.dataset.step);
@@ -382,8 +529,13 @@ $("signOutBtn").onclick = async () => {
   signedOut("Signed out.");
 };
 
+const resetParams = new URLSearchParams(location.search);
+if (resetParams.get("mode") === "resetPassword" && resetParams.get("oobCode")) {
+  startPasswordResetFlow(resetParams.get("oobCode"));
+}
+
 onAuthStateChanged(firebaseAuth, (user) => {
-  if (signingIn) return;
+  if (signingIn || activeResetCode) return;
   if (user) {
     if ($("app").hidden) {
       enter(user).catch((error) => {

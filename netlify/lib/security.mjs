@@ -4,8 +4,18 @@ import { initializeApp, getApps, cert } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 
+export const MAX_CREATOR_ACCOUNTS = 2;
+const DEFAULT_FIREBASE_PROJECT_ID = "lovecraft-4852a";
+
 export class HttpError extends Error {
   constructor(status, message) { super(message); this.status = status; }
+}
+export class MissingEnvError extends HttpError {
+  constructor(name) {
+    super(503, `Server configuration is incomplete (missing ${name}). Configure it in your Netlify environment variables.`);
+    this.name = "MissingEnvError";
+    this.missingEnv = name;
+  }
 }
 export const INVALID = () => new HttpError(403, "This invitation link is not valid.");
 export const TOO_MANY = () => new HttpError(429, "Too many attempts. Please wait a few minutes and try again.");
@@ -17,11 +27,7 @@ function readEnv(name) {
 
 export function env(name) {
   const value = readEnv(name);
-  if (!value) {
-    const err = new Error(`Missing environment variable ${name}`);
-    err.missingEnv = name;
-    throw err;
-  }
+  if (!value) throw new MissingEnvError(name);
   return value;
 }
 
@@ -37,19 +43,22 @@ function normalizePrivateKey(raw) {
   return key.replace(/\\n/g, "\n").replace(/\r\n/g, "\n");
 }
 
+export function firebaseProjectId() {
+  return optionalEnv("FIREBASE_PROJECT_ID").trim() || DEFAULT_FIREBASE_PROJECT_ID;
+}
+
 export function storageBucket() {
   const configured = optionalEnv("FIREBASE_STORAGE_BUCKET").trim().replace(/^gs:\/\//i, "").replace(/\/+$/, "");
-  return configured || `${env("FIREBASE_PROJECT_ID").trim()}.firebasestorage.app`;
+  return configured || `${firebaseProjectId()}.firebasestorage.app`;
 }
 
 export function app() {
   if (getApps().length) return getApps()[0];
+  const projectId = firebaseProjectId();
+  const clientEmail = env("FIREBASE_CLIENT_EMAIL").trim();
+  const privateKey = normalizePrivateKey(env("FIREBASE_PRIVATE_KEY"));
   return initializeApp({
-    credential: cert({
-      projectId: env("FIREBASE_PROJECT_ID").trim(),
-      clientEmail: env("FIREBASE_CLIENT_EMAIL").trim(),
-      privateKey: normalizePrivateKey(env("FIREBASE_PRIVATE_KEY"))
-    }),
+    credential: cert({ projectId, clientEmail, privateKey }),
     storageBucket: storageBucket()
   });
 }
@@ -72,7 +81,10 @@ export function handler(run) {
       return json(await run(body, request, context), 200);
     } catch (error) {
       if (error instanceof HttpError) {
-        logEvent("request_rejected", { status: error.status });
+        logEvent(error.missingEnv ? "service_unavailable" : "request_rejected", {
+          status: error.status,
+          ...(error.missingEnv && { missingEnv: error.missingEnv })
+        });
         return json({ error: error.message }, error.status);
       }
       logEvent("server_error", {
@@ -88,9 +100,12 @@ export function handler(run) {
   };
 }
 
+const FALLBACK_RATE_SECRET = randomBytes(32);
+
 // Fixed-window counter stored in Firestore, updated atomically.
 export async function limitByIp(context, bucket, limit, windowMs = 10 * 60 * 1000) {
-  const ip = createHmac("sha256", env("RATE_LIMIT_SECRET")).update(context?.ip || "unknown").digest("hex");
+  const rateSecret = optionalEnv("RATE_LIMIT_SECRET") || FALLBACK_RATE_SECRET;
+  const ip = createHmac("sha256", rateSecret).update(context?.ip || "unknown").digest("hex");
   const ref = db().collection("rateLimits").doc(`${bucket}_${ip}`);
   await db().runTransaction(async (tx) => {
     const now = Date.now();
@@ -117,20 +132,51 @@ export async function findInvitation(token) {
 
 export const isSessionId = (value) => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
 
-export async function requireCreator(request) {
+// Combines system/creator UIDs (up to MAX_CREATOR_ACCOUNTS) with optional CREATOR_UIDS env allowlist.
+export function extractAuthorizedUids(systemData, configuredEnv = optionalEnv("CREATOR_UIDS")) {
+  const result = [];
+  const push = (value) => {
+    if (typeof value !== "string") return;
+    const trimmed = value.trim();
+    if (trimmed && !result.includes(trimmed)) result.push(trimmed);
+  };
+  if (Array.isArray(systemData?.uids)) {
+    for (const u of systemData.uids) push(u);
+  }
+  push(systemData?.uid);
+  const systemOnlyCount = result.length;
+  // Cap system/creator-registered accounts at MAX_CREATOR_ACCOUNTS even if Firestore was edited manually,
+  // while preserving any explicitly configured CREATOR_UIDS environment overrides.
+  const capped = result.slice(0, MAX_CREATOR_ACCOUNTS);
+  for (const u of configuredEnv.split(",")) push(u);
+  for (const u of configuredEnv.split(",").map((v) => v.trim()).filter(Boolean)) {
+    if (!capped.includes(u)) capped.push(u);
+  }
+  return systemOnlyCount > 0 || capped.length > 0 ? capped : [];
+}
+
+export async function requireCreatorAccess(request) {
   const match = /^Bearer (.+)$/.exec(request.headers.get("authorization") || "");
   if (!match) throw new HttpError(401, "Unauthorized");
   const auth = getAuth(app()); // configuration errors surface as 500, not 401
   let user;
   try { user = await auth.verifyIdToken(match[1], true); } catch { throw new HttpError(401, "Unauthorized"); }
   if (user.firebase?.sign_in_provider !== "password") throw new HttpError(403, "Forbidden");
-  const configured = optionalEnv("CREATOR_UIDS").split(",").map((v) => v.trim()).filter(Boolean);
   const initialized = await db().collection("system").doc("creator").get();
-  if (initialized.exists && initialized.data()?.uid === user.uid) return user.uid;
-  // Backward compatibility for deployments that already use the UID allowlist.
-  if (configured.includes(user.uid)) return user.uid;
-  if (!initialized.exists && configured.length === 0) {
-    throw new HttpError(403, "Creator setup is not complete yet. Sign in and choose 'First-time creator setup' (or configure CREATOR_UIDS).");
+  const authorizedUids = extractAuthorizedUids(initialized.exists ? initialized.data() : null);
+  if (authorizedUids.includes(user.uid)) {
+    return {
+      uid: user.uid,
+      authorizedUids,
+      owns: (ownerUid) => typeof ownerUid === "string" && authorizedUids.includes(ownerUid)
+    };
   }
-  throw new HttpError(403, "This account is not authorized as the LOVECRAFT creator.");
+  if (!initialized.exists && authorizedUids.length === 0) {
+    throw new HttpError(403, "Creator setup is not complete yet. Create a creator account or complete first-time setup.");
+  }
+  throw new HttpError(403, "This account is not authorized as a LOVECRAFT creator.");
+}
+
+export async function requireCreator(request) {
+  return (await requireCreatorAccess(request)).uid;
 }

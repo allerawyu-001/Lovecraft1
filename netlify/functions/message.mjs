@@ -1,14 +1,14 @@
 // Recipient media access: valid invitation, published experience, and the journey's final step approved.
 import { HttpError, handler, limitByIp, findInvitation, logEvent } from "../lib/security.mjs";
-import { experienceRef, playable } from "../lib/media.mjs";
+import { experienceRef, keyOf, playable } from "../lib/media.mjs";
 
 export default handler(async (body, request, context) => {
   await limitByIp(context, "message", 30);
   const ref = await findInvitation(body.invitation);
   const invitation = (await ref.get()).data();
   const approved = Boolean(invitation.finalSessionId) || invitation.journeyStage === "ready";
-  const media = (await experienceRef(invitation.experienceId).get()).data().media;
-  if (!media?.audio) throw new HttpError(404, "The message is not available.");
+  const media = (await experienceRef(invitation.experienceId).get()).data()?.media;
+  if (!media?.audio || !keyOf(media.audio)) throw new HttpError(404, "The message is not available.");
   if (body.action === "skip" && !approved) {
     // Fallback when the AI conversation keeps failing: only after at least two real attempts.
     if ((invitation.tokenCount || 0) < 2) throw new HttpError(409, "Please try the conversation again first.");

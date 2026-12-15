@@ -1,4 +1,4 @@
-import { HttpError, handler, db, limitByIp, requireCreator, logEvent } from "../lib/security.mjs";
+import { HttpError, handler, db, limitByIp, requireCreatorAccess, logEvent } from "../lib/security.mjs";
 import { validate, view } from "../lib/experience.mjs";
 import { publishProblem, removeAll } from "../lib/media.mjs";
 
@@ -22,19 +22,26 @@ export default handler(async (body, request, context) => {
   // server's Firebase credentials or database are still being verified.
   if (body.action === "config") return FIREBASE_WEB_CONFIG;
   await limitByIp(context, "creator", 120);
-  const uid = await requireCreator(request);
+  const access = await requireCreatorAccess(request);
+  const { uid, authorizedUids, owns } = access;
   const all = db().collection("experiences");
 
   if (body.action === "list") {
-    const found = await all.where("ownerUid", "==", uid).limit(20).get();
-    return { experiences: found.docs.map((d) => view(d.ref.id, d.data())).sort((a, b) => b.updatedAt - a.updatedAt) };
+    const snaps = await Promise.all(authorizedUids.map((ownerUid) => all.where("ownerUid", "==", ownerUid).limit(20).get()));
+    const byId = new Map();
+    for (const snap of snaps) {
+      for (const d of snap.docs) byId.set(d.ref.id, view(d.ref.id, d.data()));
+    }
+    return { experiences: [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 20) };
   }
   if (body.action === "delete") {
     if (!/^[A-Za-z0-9_-]{1,40}$/.test(body.id || "")) throw NOT_FOUND();
     const old = (await all.doc(body.id).get()).data();
-    if (old?.ownerUid !== uid) throw NOT_FOUND();
+    if (!owns(old?.ownerUid)) throw NOT_FOUND();
     if (old.status === "published") throw new HttpError(409, "Disable the experience before deleting it.");
-    await removeAll(`creators/${uid}/${body.id}/`); // every file, including abandoned uploads
+    const storageOwner = old.ownerUid || uid;
+    await removeAll(`creators/${storageOwner}/${body.id}/`); // every file, including abandoned uploads
+    if (storageOwner !== uid) await removeAll(`creators/${uid}/${body.id}/`);
     const links = await db().collection("invitations").where("experienceId", "==", body.id).limit(200).get();
     for (const link of links.docs) await link.ref.delete();
     await all.doc(body.id).delete();
@@ -49,7 +56,7 @@ export default handler(async (body, request, context) => {
 
   return db().runTransaction(async (tx) => {
     const old = (await tx.get(ref)).data();
-    if (body.id !== undefined && old?.ownerUid !== uid) throw NOT_FOUND();
+    if (body.id !== undefined && !owns(old?.ownerUid)) throw NOT_FOUND();
     const now = Math.max(Date.now(), (old?.updatedAt || 0) + 1); // doubles as the version number
     if (old?.updatedAt && body.version !== old.updatedAt) throw STALE();
     const status = old?.status || "draft";

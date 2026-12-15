@@ -7,14 +7,61 @@
 <body data-view="signin">
 <p class="brand">LOVECRAFT</p>
 <p id="msg" role="alert"></p>
-<form id="signin">
-  <h1>Creator sign in</h1>
-  <label>Email<input name="email" type="email" autocomplete="username" required></label>
-  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-  <button class="gold" type="submit" data-auth-action="signin">Sign in</button>
-  <button type="submit" data-auth-action="initialize">First-time creator setup</button>
-  <small>Use first-time setup only for the single Firebase account you created for LOVECRAFT. Public registration is not available.</small>
-</form>
+<div id="authViews">
+  <form id="signin">
+    <h1>Creator sign in</h1>
+    <label>Email<input name="email" type="email" autocomplete="username" required></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <div class="row">
+      <button class="gold" type="submit" data-auth-action="signin">Sign in</button>
+      <button type="button" id="forgotBtn">Forgot password?</button>
+    </div>
+    <div class="row">
+      <button type="button" id="showRegisterBtn">Create creator account</button>
+      <button type="submit" data-auth-action="initialize">Activate existing account</button>
+    </div>
+    <small>Up to two creator accounts are permitted. Use <strong>Create creator account</strong> to register either creator account, or <strong>Activate existing account</strong> if your Firebase user was created directly in Firebase Console.</small>
+  </form>
+
+  <form id="register" hidden>
+    <h1>Create creator account</h1>
+    <label>Email<input name="email" type="email" autocomplete="email" required></label>
+    <label>Password (8+ characters)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+    <label>Confirm password<input name="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+    <div class="row">
+      <button class="gold" type="submit">Create creator account</button>
+      <button type="button" id="backFromRegisterBtn">Back to sign in</button>
+    </div>
+    <small>Both creator accounts share access to your LOVECRAFT experiences, private links, and media. Creating a second account works even without the first account’s login.</small>
+  </form>
+
+  <form id="forgot" hidden>
+    <h1>Reset password</h1>
+    <p>Enter the email address for your creator account. Firebase Authentication will send you a link to set a new password.</p>
+    <label>Registered email<input name="email" type="email" autocomplete="email" required></label>
+    <div class="row">
+      <button class="gold" type="submit">Send reset email</button>
+      <button type="button" id="backFromForgotBtn">Back to sign in</button>
+    </div>
+  </form>
+
+  <form id="resetConfirm" hidden>
+    <h1>Choose a new password</h1>
+    <p id="resetAccountNote"></p>
+    <div id="resetFields">
+      <label>New password (8+ characters)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+      <label>Confirm new password<input name="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
+      <div class="row">
+        <button class="gold" type="submit">Save new password</button>
+        <button type="button" id="backFromResetBtn">Back to sign in</button>
+      </div>
+    </div>
+    <div id="resetInvalidRow" class="row" hidden>
+      <button class="gold" type="button" id="requestNewResetBtn">Request a new reset link</button>
+      <button type="button" id="backFromInvalidResetBtn">Back to sign in</button>
+    </div>
+  </form>
+</div>
 <main id="app" hidden>
   <section data-tab="home">
     <h1 id="greeting">Welcome back</h1>

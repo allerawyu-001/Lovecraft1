@@ -1,4 +1,4 @@
-import { HttpError, handler, db, optionalEnv, limitByIp, requireCreator, newToken, sha256, isUsable, logEvent } from "../lib/security.mjs";
+import { HttpError, handler, db, optionalEnv, limitByIp, requireCreatorAccess, newToken, sha256, isUsable, logEvent } from "../lib/security.mjs";
 
 const isId = (v) => typeof v === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(v);
 const NOT_FOUND = () => new HttpError(404, "Not found.");
@@ -17,7 +17,8 @@ function resolveOrigin(request) {
 
 export default handler(async (body, request, context) => {
   await limitByIp(context, "admin", 120);
-  const uid = await requireCreator(request);
+  const access = await requireCreatorAccess(request);
+  const { uid, owns } = access;
 
   if (body.action === "create") {
     const days = body.expiresInDays ?? 30;
@@ -27,7 +28,7 @@ export default handler(async (body, request, context) => {
     if (!isId(body.experienceId)) throw NOT_FOUND();
     const experience = db().collection("experiences").doc(body.experienceId);
     const found = (await experience.get()).data();
-    if (found?.ownerUid !== uid) throw NOT_FOUND();
+    if (!owns(found?.ownerUid)) throw NOT_FOUND();
     if (found.status !== "published") throw new HttpError(409, "Publish the experience before creating a link.");
     const token = newToken();
     const ref = db().collection("invitations").doc(); // random ID, unrelated to the secret
@@ -44,10 +45,10 @@ export default handler(async (body, request, context) => {
 
   if (body.action === "list") {
     if (!isId(body.experienceId)) throw NOT_FOUND();
-    if ((await db().collection("experiences").doc(body.experienceId).get()).data()?.ownerUid !== uid) throw NOT_FOUND();
+    if (!owns((await db().collection("experiences").doc(body.experienceId).get()).data()?.ownerUid)) throw NOT_FOUND();
     const found = await db().collection("invitations").where("experienceId", "==", body.experienceId).limit(50).get();
     return {
-      invitations: found.docs.filter((d) => d.data().createdBy === uid).map((d) => ({
+      invitations: found.docs.filter((d) => owns(d.data().createdBy)).map((d) => ({
         invitationId: d.ref.id,
         createdAt: d.data().createdAt,
         expiresAt: d.data().expiresAt,
@@ -63,7 +64,7 @@ export default handler(async (body, request, context) => {
   if (!isId(body.invitationId)) throw NOT_FOUND();
   const ref = db().collection("invitations").doc(body.invitationId);
   const data = (await ref.get()).data();
-  if (!data || data.createdBy !== uid) throw NOT_FOUND();
+  if (!data || !owns(data.createdBy)) throw NOT_FOUND();
 
   if (body.action === "revoke") {
     await ref.update({ status: "revoked", revokedAt: Date.now(), leaseId: null, leaseExpiresAt: 0 });
