@@ -23,6 +23,7 @@
     "vite": "^6.4.1"
   },
   "overrides": {
-    "@aws-sdk/credential-provider-node": "3.972.102"
+    "@aws-sdk/credential-provider-node": "3.972.102",
+    "jose": "5.10.0"
   }
 }
