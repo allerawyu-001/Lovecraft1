@@ -109,16 +109,15 @@ export async function playable(media) {
   };
 }
 
-// Publishing needs a recording, objects that still exist in B2, and times inside the recording.
+// Publishing requires objects that still exist in B2 (if any), and times inside the recording (if audio exists).
 export async function publishProblem(media) {
-  if (!media?.audio || !keyOf(media.audio)) return "Record or upload your voice message before publishing.";
-  for (const item of [media.audio, ...(media.photos || [])]) {
+  for (const item of [media?.audio, ...(media?.photos || [])].filter(Boolean)) {
     const key = keyOf(item);
     if (!key || !(await head(key)).exists) {
       return "A media file is missing. Upload it again before publishing.";
     }
   }
-  if ((media.photos || []).some((p) => p.at < 0 || p.at > media.audio.duration)) {
+  if (media?.audio && (media?.photos || []).some((p) => p.at < 0 || p.at > media.audio.duration)) {
     return "A photo time is outside the recording.";
   }
   return null;

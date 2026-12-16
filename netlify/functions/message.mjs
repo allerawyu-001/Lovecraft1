@@ -8,7 +8,6 @@ export default handler(async (body, request, context) => {
   const invitation = (await ref.get()).data();
   const approved = Boolean(invitation.finalSessionId) || invitation.journeyStage === "ready";
   const media = (await experienceRef(invitation.experienceId).get()).data()?.media;
-  if (!media?.audio || !keyOf(media.audio)) throw new HttpError(404, "The message is not available.");
   if (body.action === "skip" && !approved) {
     // Fallback when the AI conversation keeps failing: only after at least two real attempts.
     if ((invitation.tokenCount || 0) < 2) throw new HttpError(409, "Please try the conversation again first.");
@@ -19,5 +18,8 @@ export default handler(async (body, request, context) => {
     if (!invitation.listenedAt) await ref.update({ listenedAt: Date.now() });
     return { ok: true };
   }
-  return { ...(await playable(media)), listened: Boolean(invitation.listenedAt) };
+  if (!media?.audio || !keyOf(media.audio)) {
+    return { hasAudio: false, listened: Boolean(invitation.listenedAt) };
+  }
+  return { ...(await playable(media)), hasAudio: true, listened: Boolean(invitation.listenedAt) };
 });

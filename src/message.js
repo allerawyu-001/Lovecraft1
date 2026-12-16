@@ -38,8 +38,16 @@ export function createPlayer(root, source, onEnded = () => {}, beforePlay = () =
       data = await source();
       if (!alive) return;
       loadedAt = Date.now();
+      if (data.hasAudio === false || !data.url) {
+        say("This experience was shared without a voice message or photos. Tap Replay or return anytime.");
+        play.hidden = true;
+        replay.hidden = false;
+        play.disabled = false;
+        return;
+      }
+      play.hidden = false;
       bars.forEach((bar, i) => bar.style.setProperty("--h", data.peaks[i] ?? 0.2));
-      for (const photo of data.photos) new Image().src = photo.url;
+      for (const photo of (data.photos || [])) new Image().src = photo.url;
       audio.src = data.url;
       say("");
       play.textContent = resumeAt ? "Resume" : "Play";
