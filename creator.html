@@ -99,13 +99,14 @@
     <div class="savebar"><button type="button" id="saveBtn" class="gold">Save</button></div>
   </section>
   <section data-tab="message" hidden id="studio"></section>
+  <section data-tab="voice" hidden id="voiceStudio"></section>
   <section data-tab="settings" hidden><h1>Settings</h1>
     <p>Signed in as <strong id="email"></strong></p>
     <label>Private links expire after (days)<input id="days" type="number" min="1" max="90" value="30"></label>
     <h2>Privacy</h2><p>Microphone audio is not saved by this app, and no transcripts are kept. Conversations and the details you enter here are processed by Google’s Gemini service; check Google’s data terms for your billing plan. Details are stored in your Firebase project.</p>
     <button type="button" id="signOutBtn">Sign out</button>
   </section>
-  <nav class="tabs" aria-label="Sections"><button type="button" data-go="home">Home</button><button type="button" data-go="create">Create</button><button type="button" data-go="message">My Message</button><button type="button" data-go="settings">Settings</button></nav>
+  <nav class="tabs" aria-label="Sections"><button type="button" data-go="home">Home</button><button type="button" data-go="create">Create</button><button type="button" data-go="message">My Message</button><button type="button" data-go="voice">Voice</button><button type="button" data-go="settings">Settings</button></nav>
 </main>
 <script type="module" src="/src/creator.js"></script>
 </body>

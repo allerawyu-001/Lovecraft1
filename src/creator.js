@@ -11,6 +11,7 @@ import {
   signOutCreator,
   onAuthStateChanged
 } from "./firebase.js";
+import { createVoiceStudio } from "./voice-studio.js";
 
 const $ = (id) => document.getElementById(id);
 const editor = $("editor");
@@ -131,6 +132,23 @@ const studio = createStudio($("studio"), (name, body) => api(name, body), (id, m
   experiences = experiences.map((e) => (e.id === id ? { ...e, ...media } : e));
   if (current?.id === id) { current = { ...current, ...media }; render(); }
 });
+
+let voiceStudioInstance = null;
+function initVoiceStudio() {
+  voiceStudioInstance?.destroy();
+  voiceStudioInstance = createVoiceStudio(
+    $("voiceStudio"),
+    (name, body) => api(name, body),
+    current?.voiceName || "Kore",
+    (newVoice) => {
+      if (current) {
+        current.voiceName = newVoice;
+        dirty = true;
+        setSaveState("Unsaved changes");
+      }
+    }
+  );
+}
 
 const formData = () => {
   const data = Object.fromEntries(new FormData(editor));
@@ -359,7 +377,19 @@ async function loadInvites() {
 
 const tab = (name) => {
   studio.pause();
+  voiceStudioInstance?.destroy();
   if (name === "message") studio.show(current, () => tab("create"));
+  if (name === "voice") {
+    if (!current) {
+      $("voiceStudio").replaceChildren(
+        Object.assign(document.createElement("h1"), { textContent: "AI Voice Studio" }),
+        Object.assign(document.createElement("p"), { textContent: "Save or select an experience under Create first." }),
+        Object.assign(document.createElement("button"), { type: "button", className: "gold", textContent: "Go to Create", onclick: () => tab("create") })
+      );
+    } else {
+      initVoiceStudio();
+    }
+  }
   for (const section of document.querySelectorAll("[data-tab]")) section.hidden = section.dataset.tab !== name;
   for (const button of document.querySelectorAll("[data-go]")) button.setAttribute("aria-current", button.dataset.go === name);
   if (name === "create") step(document.querySelector("[data-step][aria-current=true]")?.dataset.step || "details");

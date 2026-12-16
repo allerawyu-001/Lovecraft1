@@ -17,7 +17,7 @@ const choice = (value, field, options) => {
   if (!options.includes(value)) throw bad(field);
   return value;
 };
-const FIELDS = ["recipientName", "affectionateName", "occasion", "introNote", "playfulness", "codeSwitching", "mystery", "guidance", "topicsToAvoid", "personalFacts"];
+const FIELDS = ["recipientName", "affectionateName", "occasion", "introNote", "playfulness", "codeSwitching", "mystery", "guidance", "topicsToAvoid", "personalFacts", "voiceName"];
 
 export function validate(input) {
   if (!input || typeof input !== "object" || Object.keys(input).some((key) => !FIELDS.includes(key))) throw bad("experience");
@@ -31,14 +31,15 @@ export function validate(input) {
     mystery: choice(input.mystery, "mystery", ["subtle", "quiet"]),
     guidance: line(input.guidance, "guidance", 600),
     topicsToAvoid: list(input.topicsToAvoid, "topics to avoid", 100),
-    personalFacts: list(input.personalFacts, "personal information", 200)
+    personalFacts: list(input.personalFacts, "personal information", 200),
+    voiceName: choice(input.voiceName, "voice name", ["Kore", "Puck", "Fenrir", "Aoede", "Charon", "Zephyr"])
   };
 }
 
 export const view = (id, data) => ({
   id, status: data.status || "draft", updatedAt: data.updatedAt || data.createdAt,
   hasAudio: Boolean(data.media?.audio), photoCount: data.media?.photos?.length || 0,
-  ...Object.fromEntries(FIELDS.map((key) => [key, data[key]]))
+  ...Object.fromEntries(FIELDS.map((key) => [key, data[key] ?? (key === "voiceName" ? "Kore" : data[key])]))
 });
 
 export function creatorNotes(data = {}) {

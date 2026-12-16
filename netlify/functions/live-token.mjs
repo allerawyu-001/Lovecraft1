@@ -64,7 +64,7 @@ export default handler(async (body, request, context) => {
             tools: TOOLS,
             speechConfig: {
               voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: "Kore" }
+                prebuiltVoiceConfig: { voiceName: experience?.voiceName || "Kore" }
               }
             },
             inputAudioTranscription: {},
