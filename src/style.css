@@ -1,56 +1,744 @@
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans:wght@400;500;600&family=Playfair+Display:ital,wght@0,500;1,500&display=swap');
-:root{--onion:#70264D;--plum:#4B1938;--soft:#A34D70;--gold:#D6B46A;--cream:#F3E9E6;--white:#FFFFFF;--serif:'Playfair Display',Georgia,serif;color-scheme:dark;font-family:'Noto Sans',system-ui,sans-serif;color:var(--cream);background:var(--plum)}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{margin:0;min-height:100svh;overflow-x:hidden;background:radial-gradient(120% 70% at 50% 34%,var(--onion),var(--plum) 72%)}
-main{position:relative}
-.screen{display:none;min-height:100vh;min-height:100svh;max-width:520px;margin:0 auto;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:calc(20px + env(safe-area-inset-top,0px)) 22px calc(16px + env(safe-area-inset-bottom,0px))}
-body[data-screen=loading] [data-for=loading],body[data-screen=invalid] [data-for=invalid],body[data-screen=unreachable] [data-for=unreachable],body[data-screen=welcome] [data-for=welcome],body[data-screen=call] [data-for=call],body[data-screen=end] [data-for=end],body[data-screen=ready] [data-for=ready]{display:flex}
-body[data-journey=preparing] .orb span,body[data-journey=introducing] .orb span{box-shadow:0 0 calc(44px + var(--level)*50px) var(--gold)}
-p,h1{margin:0;line-height:1.6;overflow-wrap:anywhere}
-h1{font:500 2rem/1.2 var(--serif)}
-.wordmark{font:500 1.35rem var(--serif);letter-spacing:.28em;margin-right:-.28em;color:var(--gold)}
-.sub{font:italic 500 1rem var(--serif)}
-.welcome-words{font:500 1.25rem/1.6 var(--serif);max-width:22em}
-.small{font-size:.85rem}
-.action{display:flex;flex-direction:column;align-items:center;gap:10px;min-height:130px;justify-content:center}
-button{font:600 1rem 'Noto Sans',system-ui,sans-serif;min-height:48px;border-radius:40px;padding:12px 26px;cursor:pointer;touch-action:manipulation}
-button:focus-visible,.captions:focus-visible{outline:2px solid var(--white);outline-offset:3px}
-.gold{background:var(--gold);color:var(--plum);border:0}
-.quiet{background:none;color:var(--cream);border:1px solid rgba(214,180,106,.5)}
-.orb{--size:min(58vw,27svh,240px);--level:0;position:relative;width:var(--size);height:var(--size);flex:none;margin:12px 0}
-.orb.small{--size:min(34vw,16svh,140px)}
-.orb span,.orb b{position:absolute;border-radius:50%}
-.orb span{inset:21%;background:radial-gradient(circle at 36% 28%,var(--cream),var(--soft) 30%,var(--onion) 66%,var(--plum));box-shadow:0 0 calc(34px + var(--level)*50px) var(--soft);transform:scale(calc(1 + var(--level)*.2));transition:transform .12s linear;animation:breathe 6s ease-in-out infinite}
-.orb span::after{content:"";position:absolute;inset:8%;border-radius:50%;background:conic-gradient(transparent,rgba(243,233,230,.22),transparent 45%);animation:turn 14s linear infinite}
-/* rings sit off-centre, like the layers of an onion, and part as the voice rises */
-.orb b{border:1px solid rgba(214,180,106,.55);transition:transform .14s linear,border-color .6s}
-.orb b:nth-child(1){inset:13% 14% 11% 12%;transform:scale(calc(1 + var(--level)*.12))}
-.orb b:nth-child(2){inset:5% 4% 6% 7%;opacity:.65;transform:scale(calc(1 + var(--level)*.16))}
-.orb b:nth-child(3){inset:-3% -1% 0 -4%;opacity:.35;transform:scale(calc(1 + var(--level)*.2))}
-body[data-state=speaking] .orb b{border-color:var(--gold)}
-body[data-state=listening] .orb b{border-color:var(--cream)}
-body[data-state=connecting] .orb,body[data-state=reconnecting] .orb,body[data-state=thinking] .orb{animation:wait 1.8s ease-in-out infinite}
-body[data-state=error] .orb{filter:saturate(.4);opacity:.6}
-.status{display:flex;align-items:center;justify-content:center;gap:10px;font-weight:600;min-height:26px}
-.mic{display:flex;align-items:center;gap:3px;height:18px;--mic:0;opacity:.35}
-.mic.on{opacity:1}
-.mic i{width:3px;height:16px;border-radius:2px;background:var(--gold);transform:scaleY(calc(.2 + var(--mic)*.8))}
-.mic i:nth-child(odd){transform:scaleY(calc(.2 + var(--mic)*.55))}
-#hint{font-size:.9rem;max-width:21em;min-height:1.6em}
-.captions{width:100%;height:clamp(84px,22svh,180px);overflow-y:auto;line-height:1.55}
-.captions .you{font-size:.9rem;opacity:.85;margin-bottom:8px}
-.captions .ai{font-size:1.1rem;color:var(--white)}
-#startBtn{display:none}
-body[data-state=ready] #startBtn,body[data-state=error] #startBtn{display:block}
-.particles{position:fixed;inset:0;pointer-events:none;overflow:hidden}
-.particles i{position:absolute;left:var(--x);top:var(--y);width:3px;height:3px;border-radius:50%;background:var(--gold);opacity:0;animation:float var(--d) ease-in-out infinite}
-@keyframes breathe{50%{filter:brightness(1.14)}}
-@keyframes turn{to{transform:rotate(1turn)}}
-@keyframes wait{50%{transform:scale(.95)}}
-@keyframes float{50%{opacity:.55;transform:translateY(-26px)}}
-@media (max-height:560px){.screen{gap:4px;justify-content:flex-start;padding-top:calc(8px + env(safe-area-inset-top,0px));padding-bottom:calc(8px + env(safe-area-inset-bottom,0px))}.sub{display:none}[data-for=call] .orb{--size:min(24svh,110px)}[data-for=call] .captions{height:44px}.orb{--size:min(28svh,140px);margin:6px 0}.captions{height:70px;flex:none}}
-@media (prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}.particles{display:none}.orb span,.orb b{transform:none!important}.orb span{opacity:calc(.8 + var(--level)*.2)}}
-.preview-flag{position:fixed;z-index:5;top:0;left:0;right:0;margin:0;padding:4px;text-align:center;font-size:.8rem;background:var(--gold);color:var(--plum)}
-.privacy{font-size:.82rem;max-width:26em}.privacy summary{min-height:44px;display:flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:underline}.privacy p{text-align:left}
-[tabindex="-1"]:focus{outline:none}
+@import url('https://fonts.googleapis.com/css2?family=Noto+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Playfair+Display:ital,wght@0,500;0,600;1,500&display=swap');
+
+:root {
+  --onion: #70264D;
+  --plum: #4B1938;
+  --soft: #A34D70;
+  --gold: #D6B46A;
+  --gold-glow: rgba(214, 180, 106, 0.35);
+  --cream: #F3E9E6;
+  --white: #FFFFFF;
+  --night: #140510;
+  --serif: 'Playfair Display', Georgia, serif;
+  --sans: 'Noto Sans', system-ui, -apple-system, sans-serif;
+  color-scheme: dark;
+  font-family: var(--sans);
+  color: var(--cream);
+  background: var(--night);
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+/* Atmospheric Layered Background: Deep-Plum and Midnight-Purple Gradient with Ambient Radiance */
+body {
+  margin: 0;
+  min-height: 100svh;
+  overflow-x: hidden;
+  background-color: #160613;
+  background-image:
+    radial-gradient(ellipse 95% 65% at 50% 26%, rgba(163, 77, 112, 0.28) 0%, rgba(112, 38, 77, 0.2) 42%, transparent 78%),
+    radial-gradient(circle 600px at 50% 40%, rgba(214, 180, 106, 0.08) 0%, transparent 60%),
+    radial-gradient(ellipse 120% 85% at 50% 88%, rgba(75, 25, 56, 0.65) 0%, #10040d 100%);
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}
+
+main {
+  position: relative;
+  width: 100%;
+  min-height: 100svh;
+}
+
+/* Mobile-First Screen Composition respecting Android safe-areas */
+.screen {
+  display: none;
+  min-height: 100vh;
+  min-height: 100svh;
+  max-width: 520px;
+  margin: 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  text-align: center;
+  padding: calc(18px + env(safe-area-inset-top, 0px)) 24px calc(24px + env(safe-area-inset-bottom, 0px));
+  box-sizing: border-box;
+  animation: fadeInScreen 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes fadeInScreen {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+body[data-screen=loading] [data-for=loading],
+body[data-screen=invalid] [data-for=invalid],
+body[data-screen=unreachable] [data-for=unreachable],
+body[data-screen=welcome] [data-for=welcome],
+body[data-screen=call] [data-for=call],
+body[data-screen=end] [data-for=end],
+body[data-screen=ready] [data-for=ready] {
+  display: flex;
+}
+
+/* Screen Specific Adjustments */
+[data-for=call] {
+  gap: 12px;
+  justify-content: space-between;
+}
+
+/* Header & Typography */
+.call-header, header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+p, h1 {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+h1 {
+  font: 500 2.1rem/1.25 var(--serif);
+  color: var(--cream);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.4);
+}
+
+.wordmark {
+  font: 600 1.35rem var(--serif);
+  letter-spacing: 0.3em;
+  margin-right: -0.3em;
+  color: var(--gold);
+  text-shadow: 0 0 16px rgba(214, 180, 106, 0.45);
+}
+
+.sub {
+  font: italic 500 0.95rem var(--serif);
+  color: rgba(243, 233, 230, 0.85);
+  letter-spacing: 0.02em;
+}
+
+.welcome-words {
+  font: 500 1.25rem/1.65 var(--serif);
+  max-width: 22em;
+  color: var(--cream);
+}
+
+.small {
+  font-size: 0.88rem;
+  color: rgba(243, 233, 230, 0.8);
+}
+
+.action {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  min-height: 140px;
+  justify-content: center;
+  width: 100%;
+}
+
+/* -------------------------------------------------------------
+   AI ORB: Exceptional, Organic, Multi-Layered Illumination
+   ------------------------------------------------------------- */
+.orb-container {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: min(56vw, 240px);
+  max-height: min(62vw, 290px);
+}
+
+.orb {
+  --size: min(56vw, 26svh, 230px);
+  --level: 0;
+  --mic: 0;
+  --out: 0;
+  --gold-glow: 0;
+  position: relative;
+  width: var(--size);
+  height: var(--size);
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+}
+
+.orb.small {
+  --size: min(34vw, 15svh, 135px);
+  margin: 10px 0;
+}
+
+/* Canvas Ripple & Particle Overlay */
+.orb-canvas {
+  position: absolute;
+  inset: -30%;
+  width: 160%;
+  height: 160%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Orb Core & Onion Layer Rings */
+.orb span,
+.orb b {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* Central Luminous Sphere */
+.orb span {
+  inset: 20%;
+  z-index: 3;
+  background: radial-gradient(circle at 35% 28%,
+    var(--cream) 0%,
+    rgba(214, 180, 106, 0.9) 16%,
+    var(--soft) 42%,
+    var(--onion) 70%,
+    var(--plum) 92%,
+    #21091a 100%
+  );
+  box-shadow:
+    inset 0 0 18px rgba(214, 180, 106, 0.4),
+    inset 0 0 35px rgba(112, 38, 77, 0.7),
+    0 0 calc(30px + var(--level) * 45px) var(--soft),
+    0 0 calc(55px + var(--gold-glow) * 60px) rgba(214, 180, 106, calc(0.25 + var(--gold-glow) * 0.45));
+  transform: scale(calc(1 + var(--level) * 0.16));
+  transition: transform 0.12s ease-out, box-shadow 0.2s ease-out;
+  animation: orbBreathe 5.5s ease-in-out infinite;
+}
+
+/* Luminous Swirling Conic Highlight */
+.orb span::after {
+  content: "";
+  position: absolute;
+  inset: 6%;
+  border-radius: 50%;
+  background: conic-gradient(
+    transparent,
+    rgba(243, 233, 230, 0.28) 25%,
+    rgba(214, 180, 106, 0.35) 45%,
+    transparent 65%
+  );
+  filter: blur(1px);
+  animation: orbTurn 12s linear infinite;
+}
+
+/* Onion Rings: Off-centre, organic celestial rings */
+.orb b {
+  border: 1px solid rgba(214, 180, 106, 0.45);
+  transition: transform 0.14s ease-out, border-color 0.4s ease, opacity 0.4s ease;
+  z-index: 2;
+}
+
+.orb b:nth-child(1) {
+  inset: 12% 13% 10% 11%;
+  transform: scale(calc(1 + var(--level) * 0.1));
+}
+
+.orb b:nth-child(2) {
+  inset: 4% 3% 5% 6%;
+  opacity: 0.65;
+  border-color: rgba(214, 180, 106, 0.38);
+  transform: scale(calc(1 + var(--level) * 0.14));
+}
+
+.orb b:nth-child(3) {
+  inset: -4% -2% -1% -5%;
+  opacity: 0.32;
+  border-color: rgba(163, 77, 112, 0.5);
+  transform: scale(calc(1 + var(--level) * 0.18));
+}
+
+/* -------------------------------------------------------------
+   Voice States Animations & Visual Treatments
+   ------------------------------------------------------------- */
+/* Speaking State: Radiant champagne gold excitation */
+body[data-state=speaking] .orb b {
+  border-color: var(--gold);
+  box-shadow: 0 0 10px rgba(214, 180, 106, 0.3);
+}
+body[data-state=speaking] .orb span {
+  box-shadow:
+    inset 0 0 20px rgba(243, 233, 230, 0.6),
+    inset 0 0 40px rgba(214, 180, 106, 0.8),
+    0 0 calc(38px + var(--level) * 55px) var(--gold),
+    0 0 calc(75px + var(--level) * 80px) rgba(214, 180, 106, 0.5);
+}
+
+/* Listening State: Attentive soft warmth & sensitive perimeter */
+body[data-state=listening] .orb b {
+  border-color: rgba(243, 233, 230, 0.7);
+}
+body[data-state=listening] .orb span {
+  box-shadow:
+    inset 0 0 16px rgba(214, 180, 106, 0.35),
+    0 0 calc(32px + var(--mic) * 50px) var(--soft),
+    0 0 calc(60px + var(--mic) * 70px) rgba(214, 180, 106, calc(0.2 + var(--mic) * 0.5));
+}
+
+/* Thinking State: Contemplative orbital gathering */
+body[data-state=thinking] .orb {
+  animation: orbThinkPulse 2s ease-in-out infinite;
+}
+body[data-state=thinking] .orb span {
+  filter: brightness(1.1);
+  box-shadow:
+    0 0 45px rgba(214, 180, 106, 0.45),
+    0 0 70px rgba(163, 77, 112, 0.35);
+}
+body[data-state=thinking] .orb b:nth-child(1) {
+  border-style: dashed;
+  animation: orbTurn 8s linear infinite;
+}
+body[data-state=thinking] .orb b:nth-child(2) {
+  animation: orbTurnReverse 11s linear infinite;
+}
+
+/* Connecting / Reconnecting */
+body[data-state=connecting] .orb,
+body[data-state=reconnecting] .orb {
+  animation: orbWait 1.8s ease-in-out infinite;
+}
+
+/* Error State: Graceful muted amber */
+body[data-state=error] .orb {
+  filter: saturate(0.55);
+  opacity: 0.85;
+}
+body[data-state=error] .orb span {
+  background: radial-gradient(circle at 35% 28%,
+    #E8B898 0%,
+    rgba(214, 140, 106, 0.8) 25%,
+    #82384C 60%,
+    var(--plum) 100%
+  );
+  box-shadow: 0 0 35px rgba(214, 140, 106, 0.35);
+}
+
+/* Milestone Celebrations */
+body[data-journey=preparing] .orb span,
+body[data-journey=introducing] .orb span {
+  box-shadow:
+    0 0 calc(44px + var(--level) * 50px) var(--gold),
+    0 0 calc(80px + var(--level) * 70px) rgba(214, 180, 106, 0.6);
+}
+
+/* -------------------------------------------------------------
+   Status Typography & Real-time Level Meter
+   ------------------------------------------------------------- */
+.status-cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 52px;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-weight: 600;
+  font-size: 1.05rem;
+  letter-spacing: 0.02em;
+  color: var(--cream);
+  min-height: 28px;
+  transition: opacity 0.25s ease, transform 0.25s ease;
+}
+
+#statusText {
+  display: inline-block;
+  text-shadow: 0 0 12px rgba(214, 180, 106, 0.25);
+  letter-spacing: 0.03em;
+}
+
+body[data-state=speaking] #statusText {
+  color: var(--gold);
+}
+
+/* Real-time Microphone Equalizer Bar */
+.mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  --mic: 0;
+  opacity: 0.35;
+  transition: opacity 0.3s ease;
+}
+
+.mic.on {
+  opacity: 1;
+}
+
+.mic i {
+  width: 3.5px;
+  height: 18px;
+  border-radius: 2px;
+  background: linear-gradient(to top, var(--soft), var(--gold));
+  transform-origin: bottom center;
+  transform: scaleY(calc(0.2 + var(--mic) * 0.8));
+  transition: transform 0.08s linear;
+}
+
+.mic i:nth-child(odd) {
+  transform: scaleY(calc(0.2 + var(--mic) * 0.55));
+}
+
+.mic i:nth-child(2) {
+  transform: scaleY(calc(0.25 + var(--mic) * 0.9));
+}
+
+.mic i:nth-child(4) {
+  transform: scaleY(calc(0.25 + var(--mic) * 0.85));
+}
+
+.hint {
+  font-size: 0.88rem;
+  color: rgba(243, 233, 230, 0.75);
+  max-width: 24em;
+  min-height: 1.4em;
+  line-height: 1.4;
+  margin: 0;
+}
+
+/* -------------------------------------------------------------
+   Captions Card
+   ------------------------------------------------------------- */
+.captions {
+  width: 100%;
+  max-width: 460px;
+  height: clamp(84px, 20svh, 170px);
+  overflow-y: auto;
+  line-height: 1.55;
+  background: rgba(30, 9, 23, 0.5);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(214, 180, 106, 0.16);
+  border-radius: 18px;
+  padding: 12px 18px;
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.06), 0 8px 24px rgba(0, 0, 0, 0.28);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(214, 180, 106, 0.3) transparent;
+}
+
+.captions::-webkit-scrollbar {
+  width: 4px;
+}
+.captions::-webkit-scrollbar-thumb {
+  background: rgba(214, 180, 106, 0.3);
+  border-radius: 2px;
+}
+
+.captions .you {
+  font-size: 0.92rem;
+  color: rgba(243, 233, 230, 0.78);
+  font-style: italic;
+  margin-bottom: 6px;
+  text-align: left;
+}
+
+.captions .ai {
+  font-size: 1.05rem;
+  color: var(--white);
+  font-weight: 500;
+  text-align: left;
+}
+
+/* -------------------------------------------------------------
+   Tactile Controls
+   ------------------------------------------------------------- */
+.call-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 420px;
+  margin-bottom: 4px;
+}
+
+button {
+  font: 600 1rem var(--sans);
+  min-height: 48px;
+  border-radius: 40px;
+  padding: 12px 28px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.15s ease, background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+button:focus-visible,
+.captions:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 3px;
+}
+
+/* Primary Gold Button */
+.gold {
+  background: linear-gradient(135deg, #E6C885 0%, var(--gold) 100%);
+  color: var(--plum);
+  border: 0;
+  box-shadow: 0 4px 18px rgba(214, 180, 106, 0.35);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.gold:hover {
+  background: linear-gradient(135deg, #F0D597 0%, #DEC07A 100%);
+  box-shadow: 0 6px 24px rgba(214, 180, 106, 0.45);
+}
+
+/* Quiet Button */
+.quiet {
+  background: rgba(75, 25, 56, 0.25);
+  color: var(--cream);
+  border: 1px solid rgba(214, 180, 106, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.quiet:hover {
+  background: rgba(112, 38, 77, 0.35);
+  border-color: rgba(214, 180, 106, 0.7);
+}
+
+/* Tactile Mute Button */
+.mute-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  min-width: 130px;
+  padding: 10px 22px;
+  border-radius: 40px;
+  background: rgba(43, 13, 31, 0.65);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1.5px solid rgba(214, 180, 106, 0.5);
+  color: var(--cream);
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+}
+
+.mute-btn .icon {
+  flex: none;
+  color: var(--gold);
+  transition: transform 0.2s ease, color 0.2s ease;
+}
+
+.mute-btn .icon-mic-off {
+  display: none;
+}
+
+.mute-btn.is-muted {
+  background: rgba(112, 38, 77, 0.75);
+  border-color: #E29F68;
+  color: #FFF3EB;
+  box-shadow: 0 0 16px rgba(226, 159, 104, 0.35);
+}
+
+.mute-btn.is-muted .icon-mic {
+  display: none;
+}
+
+.mute-btn.is-muted .icon-mic-off {
+  display: inline-block;
+  color: #FFB380;
+}
+
+/* End Journey Discreet Button */
+.btn-end {
+  min-height: 44px;
+  font-size: 0.92rem;
+  padding: 10px 24px;
+  color: rgba(243, 233, 230, 0.8);
+  border: 1px solid rgba(214, 180, 106, 0.28);
+  background: transparent;
+}
+
+.btn-end:hover {
+  color: var(--cream);
+  border-color: rgba(214, 180, 106, 0.5);
+  background: rgba(75, 25, 56, 0.3);
+}
+
+/* Show Start button only when idle or errored */
+#startBtn {
+  display: none;
+  width: 100%;
+  max-width: 320px;
+}
+body[data-state=ready] #startBtn,
+body[data-state=error] #startBtn {
+  display: block;
+}
+
+/* Ambient Floating Particles */
+.particles {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.particles i {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--gold) 0%, rgba(214, 180, 106, 0) 100%);
+  box-shadow: 0 0 6px rgba(214, 180, 106, 0.65);
+  opacity: 0;
+  animation: float var(--d) ease-in-out infinite;
+}
+
+/* Keyframes */
+@keyframes orbBreathe {
+  0%, 100% {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  50% {
+    transform: scale(1.025);
+    filter: brightness(1.12);
+  }
+}
+
+@keyframes orbTurn {
+  to { transform: rotate(1turn); }
+}
+
+@keyframes orbTurnReverse {
+  to { transform: rotate(-1turn); }
+}
+
+@keyframes orbThinkPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.965); }
+}
+
+@keyframes orbWait {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.95); }
+}
+
+@keyframes float {
+  0%, 100% {
+    opacity: 0;
+    transform: translateY(0) scale(0.7);
+  }
+  50% {
+    opacity: 0.65;
+    transform: translateY(-34px) scale(1.15);
+  }
+}
+
+/* -------------------------------------------------------------
+   Compact Height / Mobile Landscape Adaptations
+   ------------------------------------------------------------- */
+@media (max-height: 600px) {
+  .screen {
+    gap: 8px;
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+  .sub {
+    display: none;
+  }
+  .orb-container {
+    min-height: 120px;
+    max-height: 150px;
+  }
+  [data-for=call] .orb {
+    --size: min(22svh, 115px);
+  }
+  .orb {
+    --size: min(25svh, 130px);
+  }
+  .captions {
+    height: 58px;
+  }
+  .status-cluster {
+    min-height: 40px;
+  }
+}
+
+/* -------------------------------------------------------------
+   Accessibility: Reduced Motion
+   ------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::after, *::before {
+    animation: none !important;
+    transition: none !important;
+  }
+  .particles {
+    display: none;
+  }
+  .orb span, .orb b {
+    transform: none !important;
+  }
+  .orb span {
+    opacity: calc(0.85 + var(--level) * 0.15);
+  }
+}
+
+/* UI Utilities & Safety */
+.preview-flag {
+  position: fixed;
+  z-index: 10;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 5px;
+  text-align: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  background: var(--gold);
+  color: var(--plum);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.privacy {
+  font-size: 0.82rem;
+  max-width: 26em;
+  color: rgba(243, 233, 230, 0.7);
+}
+
+.privacy summary {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.privacy p {
+  text-align: left;
+}
+
+[tabindex="-1"]:focus {
+  outline: none;
+}

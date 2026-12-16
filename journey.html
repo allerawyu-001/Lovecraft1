@@ -31,14 +31,25 @@
     </section>
 
     <section class="screen" data-for="call">
-      <header><p class="wordmark" tabindex="-1">LOVECRAFT</p><p class="sub">A little moment, just for you.</p></header>
-      <div class="orb" id="orb" aria-hidden="true"><b></b><b></b><b></b><span></span></div>
-      <div class="status" role="status"><span id="statusText">Ready when you are</span><span class="mic" id="micMeter" role="img" aria-label="Microphone off"><i></i><i></i><i></i><i></i><i></i></span></div>
-      <p id="hint"></p>
+      <header class="call-header"><p class="wordmark" tabindex="-1">LOVECRAFT</p><p class="sub">A little moment, just for you.</p></header>
+      <div class="orb-container">
+        <div class="orb" id="orb" aria-hidden="true"><b></b><b></b><b></b><span></span></div>
+      </div>
+      <div class="status-cluster">
+        <div class="status" role="status"><span id="statusText">Ready when you are</span><span class="mic" id="micMeter" role="img" aria-label="Microphone off"><i></i><i></i><i></i><i></i><i></i></span></div>
+        <p id="hint" class="hint"></p>
+      </div>
       <div class="captions" id="captions" aria-live="polite" tabindex="0" aria-label="Captions"><p class="you" id="youText"></p><p class="ai" id="aiText"></p></div>
-      <button id="startBtn" class="gold">Start</button>
-      <button id="fallbackBtn" class="quiet" hidden>Go to your message without the conversation</button>
-      <button id="endBtn" class="quiet">End Journey</button>
+      <div class="call-controls" id="callControls">
+        <button id="startBtn" class="gold btn-primary" type="button">Start voice call</button>
+        <button id="muteBtn" class="control-btn mute-btn" type="button" aria-label="Mute microphone" aria-pressed="false" hidden>
+          <svg class="icon icon-mic" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5-3c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/></svg>
+          <svg class="icon icon-mic-off" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17L12.06 8.25 12 5c0-1.66 1.34-3 3-3 1.54 0 2.79 1.16 2.96 2.65l-2.98 6.52zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c1.33-.19 2.53-.78 3.53-1.62l3.2 3.2 1.27-1.27L4.27 3z"/></svg>
+          <span id="muteBtnLabel">Mute</span>
+        </button>
+        <button id="fallbackBtn" class="quiet btn-secondary" type="button" hidden>Go to your message without the conversation</button>
+        <button id="endBtn" class="quiet btn-end" type="button">End Journey</button>
+      </div>
     </section>
 
     <section class="screen" data-for="ready"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">A Message From Someone Special.</h1><p class="small" lang="ha">To, Habibti, yanzu ina ganin lokaci ya yi. Akwai wani saƙo na musamman da aka shirya miki. Ina so ki saurara da kyau. Wannan karon, za ki ji muryarsa da kanki. ❤️</p><div id="player"></div>

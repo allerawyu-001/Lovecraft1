@@ -10,6 +10,8 @@ const MODEL = "gemini-3.8-live";
 const $ = (id) => document.getElementById(id);
 const startBtn = $("startBtn");
 const endBtn = $("endBtn");
+const muteBtn = $("muteBtn");
+let isMuted = false;
 let session = null;
 let stream = null;
 let audioContext = null;
@@ -56,8 +58,13 @@ let tokenRequest = null;
 // Technical detail goes to the console only; transcripts are never logged.
 const log = (message) => console.debug(message);
 const STATES = {
-  ready: "Ready when you are", connecting: "Connecting…", listening: "I’m listening", thinking: "Thinking…",
-  speaking: "Speaking", reconnecting: "Reconnecting…", error: "Not connected"
+  ready: "Ready when you are",
+  connecting: "Connecting…",
+  listening: "Listening to you",
+  thinking: "Thinking…",
+  speaking: "Speaking to you",
+  reconnecting: "Reconnecting…",
+  error: "Not connected"
 };
 const orb = createOrb($("orb"), $("micMeter"));
 const showScreen = (name) => {
@@ -73,7 +80,7 @@ function setState(state, note = "") {
   document.body.dataset.state = state;
   $("statusText").textContent = STATES[state];
   $("hint").textContent = note;
-  $("startBtn").textContent = state === "error" ? (hasConnected ? "Reconnect" : "Try again") : "Start";
+  $("startBtn").textContent = state === "error" ? (hasConnected ? "Reconnect" : "Try again") : "Start voice call";
 }
 const inState = (state) => document.body.dataset.state === state;
 function clearCaptions() { $("youText").textContent = ""; $("aiText").textContent = ""; freshTurn = false; }
@@ -337,6 +344,16 @@ async function startCall() {
     startMic();
     hasConnected = true;
     heardAt = 0;
+    isMuted = false;
+    if (muteBtn) {
+      muteBtn.hidden = false;
+      muteBtn.disabled = false;
+      muteBtn.setAttribute("aria-pressed", "false");
+      muteBtn.classList.remove("is-muted");
+      const label = $("muteBtnLabel");
+      if (label) label.textContent = "Mute";
+      muteBtn.setAttribute("aria-label", "Mute microphone");
+    }
     if (!inState("speaking")) setState("listening");
     orb.start(watchTurn);
     // Normally setupComplete triggers the greeting. Some SDK releases wait for it inside
@@ -368,14 +385,45 @@ function cleanup() {
   orb.stop();
   outputTap = null;
   if (audioContext) { audioContext.close().catch(() => {}); audioContext = null; }
+  isMuted = false;
+  if (muteBtn) {
+    muteBtn.hidden = true;
+    muteBtn.disabled = true;
+    muteBtn.setAttribute("aria-pressed", "false");
+    muteBtn.classList.remove("is-muted");
+    const label = $("muteBtnLabel");
+    if (label) label.textContent = "Mute";
+  }
   startBtn.disabled = false;
 }
+function toggleMute() {
+  if (!stream) return;
+  const [track] = stream.getAudioTracks?.() || [];
+  if (!track) return;
+  isMuted = !isMuted;
+  track.enabled = !isMuted;
+  if (muteBtn) {
+    muteBtn.setAttribute("aria-pressed", String(isMuted));
+    muteBtn.classList.toggle("is-muted", isMuted);
+    const label = $("muteBtnLabel");
+    if (label) label.textContent = isMuted ? "Unmute" : "Mute";
+    muteBtn.setAttribute("aria-label", isMuted ? "Unmute microphone" : "Mute microphone");
+  }
+  $("hint").textContent = isMuted ? "Your microphone is muted." : "";
+}
+if (muteBtn) muteBtn.addEventListener("click", toggleMute);
+
 startBtn.addEventListener("click", startCall);
+let ending = false;
 endBtn.addEventListener("click", () => {
+  if (ending) return;
+  ending = true;
+  endBtn.disabled = true;
   cleanup();
   clearCaptions();
   setState("ready");
   showScreen("end");
+  setTimeout(() => { ending = false; endBtn.disabled = false; }, 800);
 });
 
 // If the page is left or the network goes, say so instead of looking connected.
