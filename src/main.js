@@ -4,7 +4,7 @@ import { createOrb } from "./orb.js";
 import { createWelcome } from "./welcome.js";
 import { createJourney } from "./journey.js";
 import { createPlayer } from "./message.js";
-import { getInvitation, checkInvitation, getEphemeralToken, startHeartbeat, endLease , getMessage, known } from "./access.js";
+import { getInvitation, checkInvitation, getEphemeralToken, getWelcomeAudio, startHeartbeat, endLease , getMessage, known } from "./access.js";
 
 const MODEL = "gemini-3.8-live";
 const $ = (id) => document.getElementById(id);
@@ -273,7 +273,7 @@ async function startCall() {
         // The system instruction is set server-side in the token (live-token.mjs).
         config: {
           responseModalities: [Modality.AUDIO],
-          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } },
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: known.voiceName || "Kore" } } },
           inputAudioTranscription: {},
           outputAudioTranscription: {}
         },
@@ -443,7 +443,7 @@ const welcome = createWelcome($("welcomeWords").textContent, (state) => {
   $("welcomeStatus").textContent = state === "playing" ? "Playing your welcome…" : state === "silent" ? "Sound isn’t available, so here are the words." : "";
   $("beginBtn").hidden = !done;
   $("micNote").hidden = !done;
-});
+}, () => getWelcomeAudio());
 $("listenBtn").addEventListener("click", () => { $("listenBtn").hidden = true; welcome.play(true); });
 $("beginBtn").addEventListener("click", () => { welcome.stop(); showScreen("call"); startCall(); });
 $("fallbackBtn").addEventListener("click", async () => {

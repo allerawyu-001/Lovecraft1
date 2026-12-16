@@ -134,30 +134,126 @@ const studio = createStudio($("studio"), (name, body) => api(name, body), (id, m
 });
 
 let voiceStudioInstance = null;
+let pendingVoices = {
+  welcomeVoice: { provider: "google", voiceId: "Kore", voiceName: "Kore" },
+  liveConversationVoice: { provider: "google", voiceId: "Kore", voiceName: "Kore" }
+};
+
+function activeVoices() {
+  const fallbackId = current?.voiceName || "Kore";
+  const fallbackName = current?.voiceLabel || fallbackId;
+  const welcomeVoice = current?.welcomeVoice?.voiceId
+    ? { provider: "google", voiceId: current.welcomeVoice.voiceId, voiceName: current.welcomeVoice.voiceName || current.welcomeVoice.voiceId }
+    : pendingVoices.welcomeVoice;
+  const liveConversationVoice = current?.liveConversationVoice?.voiceId
+    ? { provider: "google", voiceId: current.liveConversationVoice.voiceId, voiceName: current.liveConversationVoice.voiceName || current.liveConversationVoice.voiceId }
+    : (current?.voiceName ? { provider: "google", voiceId: fallbackId, voiceName: fallbackName } : pendingVoices.liveConversationVoice);
+  return { welcomeVoice, liveConversationVoice };
+}
+
 function initVoiceStudio() {
   voiceStudioInstance?.destroy();
+  const initialConfig = activeVoices();
   voiceStudioInstance = createVoiceStudio(
     $("voiceStudio"),
     (name, body) => api(name, body),
-    current?.voiceName || "Kore",
-    (newVoice) => {
-      if (current) {
-        current.voiceName = newVoice;
-        dirty = true;
-        setSaveState("Unsaved changes");
+    initialConfig,
+    async (section, nextVoiceObj) => {
+      if (section === "welcome") {
+        pendingVoices.welcomeVoice = nextVoiceObj;
+        if (current) current.welcomeVoice = nextVoiceObj;
+      } else {
+        pendingVoices.liveConversationVoice = nextVoiceObj;
+        if (current) {
+          current.liveConversationVoice = nextVoiceObj;
+          current.voiceName = nextVoiceObj.voiceId;
+          current.voiceLabel = nextVoiceObj.voiceName;
+        }
       }
-    }
+
+      if (current?.id) {
+        const currentBoth = activeVoices();
+        const payload = dirty
+          ? {
+              recipientName: current.recipientName || "",
+              affectionateName: current.affectionateName || "Habibti",
+              occasion: current.occasion || "New Year 2027",
+              introNote: current.introNote || "",
+              playfulness: current.playfulness || "moderate",
+              codeSwitching: current.codeSwitching || "follow_her",
+              mystery: current.mystery || "subtle",
+              guidance: current.guidance || "",
+              topicsToAvoid: Array.isArray(current.topicsToAvoid) ? current.topicsToAvoid : [],
+              personalFacts: Array.isArray(current.personalFacts) ? current.personalFacts : [],
+              welcomeVoice: section === "welcome" ? nextVoiceObj : currentBoth.welcomeVoice,
+              liveConversationVoice: section === "live" ? nextVoiceObj : currentBoth.liveConversationVoice,
+              voiceName: (section === "live" ? nextVoiceObj : currentBoth.liveConversationVoice).voiceId,
+              voiceLabel: (section === "live" ? nextVoiceObj : currentBoth.liveConversationVoice).voiceName
+            }
+          : formData();
+
+        const { experience } = await api("experiences", {
+          action: "save",
+          id: current.id,
+          version: current.updatedAt,
+          data: payload
+        });
+        store(experience);
+        if (!dirty) {
+          sessionStorage.removeItem(DRAFT);
+          setSaveState("Saved");
+        }
+        render();
+        const roleLabel = section === "welcome" ? "Welcome Message Voice" : "Live AI Conversation Voice";
+        return {
+          persisted: true,
+          message: `Saved "${nextVoiceObj.voiceName}" as your ${roleLabel}. Your other voice setting was left unchanged.`
+        };
+      }
+
+      dirty = true;
+      setSaveState("Unsaved changes");
+      render();
+      const roleLabel = section === "welcome" ? "Welcome Message Voice" : "Live AI Conversation Voice";
+      return {
+        persisted: false,
+        message: `Selected "${nextVoiceObj.voiceName}" for ${roleLabel}. Go to Create and click Save to persist your new experience.`
+      };
+    },
+    { hasSavedExperience: Boolean(current?.id) }
   );
 }
 
 const formData = () => {
   const data = Object.fromEntries(new FormData(editor));
   for (const key of LISTS) data[key] = data[key].split("\n").map((v) => v.trim()).filter(Boolean);
+  const { welcomeVoice, liveConversationVoice } = activeVoices();
+  data.welcomeVoice = welcomeVoice;
+  data.liveConversationVoice = liveConversationVoice;
+  data.voiceName = liveConversationVoice.voiceId;
+  data.voiceLabel = liveConversationVoice.voiceName;
   return data;
 };
 
 function fill(data = {}) {
   editor.reset();
+  const fallbackLiveId = data.liveConversationVoice?.voiceId || data.voiceName || "Kore";
+  const fallbackLiveName = data.liveConversationVoice?.voiceName || data.voiceLabel || fallbackLiveId;
+  const fallbackWelcomeId = data.welcomeVoice?.voiceId || data.voiceName || "Kore";
+  const fallbackWelcomeName = data.welcomeVoice?.voiceName || fallbackWelcomeId;
+
+  pendingVoices = {
+    welcomeVoice: { provider: "google", voiceId: fallbackWelcomeId, voiceName: fallbackWelcomeName },
+    liveConversationVoice: { provider: "google", voiceId: fallbackLiveId, voiceName: fallbackLiveName }
+  };
+
+  if (current) {
+    current.welcomeVoice = pendingVoices.welcomeVoice;
+    current.liveConversationVoice = pendingVoices.liveConversationVoice;
+    current.voiceName = pendingVoices.liveConversationVoice.voiceId;
+    current.voiceLabel = pendingVoices.liveConversationVoice.voiceName;
+  }
+
   for (const field of editor.elements) {
     if (field.name && data[field.name] !== undefined) {
       field.value = LISTS.includes(field.name) ? data[field.name].join("\n") : data[field.name];
@@ -175,14 +271,17 @@ function render() {
   $("continueBtn").textContent = current ? "Continue editing" : "Create experience";
   $("newExpBtn").hidden = !current && experiences.length === 0;
   const data = formData();
+  const { welcomeVoice, liveConversationVoice } = activeVoices();
   $("summary").textContent = "";
   for (const [term, value] of [
     ["Her name", data.recipientName || "Not set"],
     ["Calls her", data.affectionateName || "Habibti"],
+    ["Welcome Message Voice", welcomeVoice.voiceName],
+    ["Live Conversation Voice", liveConversationVoice.voiceName],
     ["Occasion", data.occasion || "New Year 2027"],
     ["Avoiding", data.topicsToAvoid.join(", ") || "Nothing listed"],
     ["Facts given", String(data.personalFacts.length)],
-    ["Voice message", current?.hasAudio ? "Saved" : "Not added (needed to publish)"],
+    ["Voice message", current?.hasAudio ? "Saved" : "Optional (not added)"],
     ["Photos", String(current?.photoCount || 0)],
     ["Status", status]
   ]) {
@@ -379,17 +478,7 @@ const tab = (name) => {
   studio.pause();
   voiceStudioInstance?.destroy();
   if (name === "message") studio.show(current, () => tab("create"));
-  if (name === "voice") {
-    if (!current) {
-      $("voiceStudio").replaceChildren(
-        Object.assign(document.createElement("h1"), { textContent: "AI Voice Studio" }),
-        Object.assign(document.createElement("p"), { textContent: "Save or select an experience under Create first." }),
-        Object.assign(document.createElement("button"), { type: "button", className: "gold", textContent: "Go to Create", onclick: () => tab("create") })
-      );
-    } else {
-      initVoiceStudio();
-    }
-  }
+  if (name === "voice") initVoiceStudio();
   for (const section of document.querySelectorAll("[data-tab]")) section.hidden = section.dataset.tab !== name;
   for (const button of document.querySelectorAll("[data-go]")) button.setAttribute("aria-current", button.dataset.go === name);
   if (name === "create") step(document.querySelector("[data-step][aria-current=true]")?.dataset.step || "details");

@@ -28,13 +28,23 @@ const post = (name, body, options = {}) => fetch(`/.netlify/functions/${name}`, 
   ...options
 });
 
+export async function getWelcomeAudio(signal) {
+  const response = await post("welcome-audio", { invitation: getInvitation() }, { signal });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(payload.error || "Welcome voice unavailable"), { status: response.status });
+  if (!payload.audio) throw new Error("Welcome voice returned no audio.");
+  return payload;
+}
+
 // "valid" | "invalid" | "unreachable"
 export async function checkInvitation() {
   if (!getInvitation()) return "invalid";
   try {
     const response = await post("invitation-check", { invitation: getInvitation() });
     if (!response.ok) return response.status === 403 ? "invalid" : "unreachable";
-    known.stage = (await response.json().catch(() => ({}))).stage || "connection";
+    const data = await response.json().catch(() => ({}));
+    known.stage = data.stage || "connection";
+    if (data.welcomeVoice) known.welcomeVoice = data.welcomeVoice;
     return known.stage === "ready" ? "ready" : "valid";
   } catch { return "unreachable"; }
 }
@@ -52,6 +62,7 @@ export async function getEphemeralToken(signal) {
   if (!payload.token) throw new Error("The token endpoint returned no token.");
   known.stage = payload.stage || known.stage;
   if (payload.model) known.model = payload.model;
+  if (payload.voiceName) known.voiceName = payload.voiceName;
   return payload.token;
 }
 

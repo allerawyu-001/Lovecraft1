@@ -1,6 +1,8 @@
 // Server-only: validation of creator input, and how it is added to the AI instruction.
 import { HttpError } from "./security.mjs";
 
+export const VALID_VOICE_IDS = ["Charon", "Sadaltager", "Rasalgethi", "Kore", "Zephyr", "Puck", "Fenrir", "Aoede"];
+
 const bad = (field) => new HttpError(400, `Check the field: ${field}.`);
 const line = (value, field, max) => {
   if (value === undefined || value === null) return "";
@@ -17,10 +19,35 @@ const choice = (value, field, options) => {
   if (!options.includes(value)) throw bad(field);
   return value;
 };
-const FIELDS = ["recipientName", "affectionateName", "occasion", "introNote", "playfulness", "codeSwitching", "mystery", "guidance", "topicsToAvoid", "personalFacts", "voiceName"];
+const voiceConfig = (value, field, fallbackId = "Kore", fallbackName = fallbackId) => {
+  if (value === undefined || value === null) {
+    return { provider: "google", voiceId: fallbackId, voiceName: fallbackName };
+  }
+  if (typeof value !== "object" || Array.isArray(value)) throw bad(field);
+  const allowedKeys = ["provider", "voiceId", "voiceName"];
+  if (Object.keys(value).some((k) => !allowedKeys.includes(k))) throw bad(field);
+  const voiceId = choice(value.voiceId, field, VALID_VOICE_IDS);
+  const voiceName = line(value.voiceName, `${field} name`, 60) || voiceId;
+  const provider = value.provider === undefined ? "google" : choice(value.provider, `${field} provider`, ["google"]);
+  return { provider, voiceId, voiceName };
+};
+
+const FIELDS = [
+  "recipientName", "affectionateName", "occasion", "introNote",
+  "playfulness", "codeSwitching", "mystery", "guidance",
+  "topicsToAvoid", "personalFacts",
+  "voiceName", "voiceLabel",
+  "welcomeVoice", "liveConversationVoice"
+];
 
 export function validate(input) {
   if (!input || typeof input !== "object" || Object.keys(input).some((key) => !FIELDS.includes(key))) throw bad("experience");
+  const legacyId = input.voiceName !== undefined ? choice(input.voiceName, "voice name", VALID_VOICE_IDS) : "Kore";
+  const legacyLabel = line(input.voiceLabel, "voice display name", 60) || legacyId;
+
+  const liveConversationVoice = voiceConfig(input.liveConversationVoice, "live conversation voice", legacyId, legacyLabel);
+  const welcomeVoice = voiceConfig(input.welcomeVoice, "welcome voice", "Kore", "Kore");
+
   return {
     recipientName: line(input.recipientName, "recipient name", 60),
     affectionateName: line(input.affectionateName, "affectionate name", 30) || "Habibti",
@@ -32,15 +59,45 @@ export function validate(input) {
     guidance: line(input.guidance, "guidance", 600),
     topicsToAvoid: list(input.topicsToAvoid, "topics to avoid", 100),
     personalFacts: list(input.personalFacts, "personal information", 200),
-    voiceName: choice(input.voiceName, "voice name", ["Kore", "Puck", "Fenrir", "Aoede", "Charon", "Zephyr"])
+    voiceName: liveConversationVoice.voiceId,
+    voiceLabel: liveConversationVoice.voiceName,
+    welcomeVoice,
+    liveConversationVoice
   };
 }
 
-export const view = (id, data) => ({
-  id, status: data.status || "draft", updatedAt: data.updatedAt || data.createdAt,
-  hasAudio: Boolean(data.media?.audio), photoCount: data.media?.photos?.length || 0,
-  ...Object.fromEntries(FIELDS.map((key) => [key, data[key] ?? (key === "voiceName" ? "Kore" : data[key])]))
-});
+export const view = (id, data) => {
+  const fallbackLiveId = data.voiceName || "Kore";
+  const fallbackLiveName = data.voiceLabel || fallbackLiveId;
+  const liveConversationVoice = data.liveConversationVoice?.voiceId
+    ? { provider: data.liveConversationVoice.provider || "google", voiceId: data.liveConversationVoice.voiceId, voiceName: data.liveConversationVoice.voiceName || data.liveConversationVoice.voiceId }
+    : { provider: "google", voiceId: fallbackLiveId, voiceName: fallbackLiveName };
+  const welcomeVoice = data.welcomeVoice?.voiceId
+    ? { provider: data.welcomeVoice.provider || "google", voiceId: data.welcomeVoice.voiceId, voiceName: data.welcomeVoice.voiceName || data.welcomeVoice.voiceId }
+    : { provider: "google", voiceId: fallbackLiveId, voiceName: fallbackLiveName };
+
+  return {
+    id,
+    status: data.status || "draft",
+    updatedAt: data.updatedAt || data.createdAt,
+    hasAudio: Boolean(data.media?.audio),
+    photoCount: data.media?.photos?.length || 0,
+    recipientName: data.recipientName,
+    affectionateName: data.affectionateName,
+    occasion: data.occasion,
+    introNote: data.introNote,
+    playfulness: data.playfulness,
+    codeSwitching: data.codeSwitching,
+    mystery: data.mystery,
+    guidance: data.guidance,
+    topicsToAvoid: data.topicsToAvoid,
+    personalFacts: data.personalFacts,
+    voiceName: liveConversationVoice.voiceId,
+    voiceLabel: liveConversationVoice.voiceName,
+    welcomeVoice,
+    liveConversationVoice
+  };
+};
 
 export function creatorNotes(data = {}) {
   const mix = { mostly_hausa: "Stay mostly in Hausa.", balanced: "Mix Hausa and English evenly.", follow_her: "Follow her mix of Hausa and English." };

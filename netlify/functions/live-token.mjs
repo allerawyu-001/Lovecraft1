@@ -50,6 +50,7 @@ export default handler(async (body, request, context) => {
       httpOptions: { apiVersion: "v1alpha" }
     });
 
+    const liveVoiceId = experience?.liveConversationVoice?.voiceId || experience?.voiceName || "Kore";
     const now = Date.now();
     const token = await ai.authTokens.create({
       config: {
@@ -64,7 +65,7 @@ export default handler(async (body, request, context) => {
             tools: TOOLS,
             speechConfig: {
               voiceConfig: {
-                prebuiltVoiceConfig: { voiceName: experience?.voiceName || "Kore" }
+                prebuiltVoiceConfig: { voiceName: liveVoiceId }
               }
             },
             inputAudioTranscription: {},
@@ -76,7 +77,7 @@ export default handler(async (body, request, context) => {
 
     if (!token.name) throw new Error("Google returned an empty ephemeral token.");
     logEvent("token_issued", { invitationId: ref.id });
-    return { token: token.name, model: MODEL, stage };
+    return { token: token.name, model: MODEL, stage, voiceName: liveVoiceId };
   } catch (error) {
     await db().runTransaction(async (tx) => {
       if ((await tx.get(ref)).data()?.leaseId === sessionId) tx.update(ref, { leaseId: null, leaseExpiresAt: 0 });
