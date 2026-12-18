@@ -1,7 +1,7 @@
 // Temporary journey context. Notes live only in this page's memory and are never sent to our server.
 import { postJourney, known } from "./access.js";
 
-export const createJourney = ({ isPlaying, onStage, onIntroducing, onReady, onGoodbye }) => {
+export const createJourney = ({ isPlaying, onStage, onIntroducing, onReady, onGoodbye, onPromptMemoryRecording = () => {} }) => {
   const notes = { covered: new Set(), declined: new Set(), note: new Set() };
   let intro = null, said = "", farewell = null, heardAfter = false;
   const handled = new Set(); // a repeated tool call is answered once
@@ -39,6 +39,10 @@ export const createJourney = ({ isPlaying, onStage, onIntroducing, onReady, onGo
         if (!known.listened) return reply({ status: "not_yet", retryable: false, message: "Carry on." }, "SILENT");
         farewell ??= { turnDone: false, timer: setTimeout(leave, 15000) };
         return reply({ status: "ok", retryable: false, message: "Goodbye noted." }, "SILENT");
+      }
+      if (call.name === "invite_personal_memory_recording") {
+        onPromptMemoryRecording();
+        return reply({ status: "ok", retryable: false, message: "Memory recording invitation presented." }, "SILENT");
       }
       if (call.name === "start_final_introduction") {
         if (intro) return reply({ status: "already", retryable: false, message: "Already in progress." });

@@ -55,6 +55,11 @@ export default handler(async (body, request, context) => {
         lastUsedAt: d.data().lastUsedAt,
         journeyStage: d.data().journeyStage || "connection",
         listened: Boolean(d.data().listenedAt),
+        recipientRecording: d.data().recipientRecording ? {
+          duration: d.data().recipientRecording.duration,
+          createdAt: d.data().recipientRecording.createdAt,
+          status: d.data().recipientRecording.status
+        } : null,
         status: d.data().status === "revoked" ? "revoked" : isUsable(d.data()) ? "active" : "expired"
       })).sort((a, b) => b.createdAt - a.createdAt)
     };

@@ -5,6 +5,7 @@ import { createWelcome } from "./welcome.js";
 import { createJourney } from "./journey.js";
 import { createPlayer } from "./message.js";
 import { getInvitation, checkInvitation, getEphemeralToken, getWelcomeAudio, startHeartbeat, endLease , getMessage, known } from "./access.js";
+import { createRecipientRecorder } from "./recipient-recorder.js";
 
 const MODEL = "gemini-3.8-live";
 const $ = (id) => document.getElementById(id);
@@ -23,12 +24,32 @@ let outputTap = null;
 let hasConnected = false;
 let greeted = false; // true once the AI has been heard, so reconnecting does not greet again
 let finalAnnounced = false;
+
+const recipientRecorder = createRecipientRecorder({
+  getStream: () => stream,
+  onSubmitted: () => {
+    if (session) {
+      try {
+        session.sendRealtimeInput({ text: "(App note: she has successfully recorded and sent her personal memory. Warmly acknowledge her contribution using: 'Na gode da kika raba waɗannan tunanin da ni. Na san akwai abubuwan da suke da muhimmanci a zuciyarki. Zan tabbatar an isar masa da saƙonki.')" });
+      } catch {}
+    }
+  },
+  onDeclined: () => {
+    if (session) {
+      try {
+        session.sendRealtimeInput({ text: "(App note: she chose not to record her personal memory. Respect her choice gracefully and continue naturally without pressure.)" });
+      } catch {}
+    }
+  }
+});
+
 const journey = createJourney({
   isPlaying: () => activeSources.size > 0,
   onStage: (stage) => { document.body.dataset.journey = stage === "surprise" ? "preparing" : "talking"; },
   onIntroducing: (on) => { document.body.dataset.journey = on ? "introducing" : "preparing"; },
   onReady: () => showReady(),
-  onGoodbye: () => { cleanup(); clearCaptions(); setState("ready"); showScreen("end"); }
+  onGoodbye: () => { cleanup(); clearCaptions(); setState("ready"); showScreen("end"); },
+  onPromptMemoryRecording: () => recipientRecorder.prompt()
 });
 // The player loads links but never starts by itself; she has to tap Play.
 let player = null;

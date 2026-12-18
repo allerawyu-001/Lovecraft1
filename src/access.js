@@ -28,6 +28,19 @@ const post = (name, body, options = {}) => fetch(`/.netlify/functions/${name}`, 
   ...options
 });
 
+export async function uploadRecipientRecording(audioData, duration, mimeType) {
+  const response = await post("recipient-recording", {
+    action: "upload",
+    invitation: getInvitation(),
+    audioData,
+    duration,
+    mimeType
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(payload.error || "Recording upload failed"), { status: response.status });
+  return payload;
+}
+
 export async function getWelcomeAudio(signal) {
   const response = await post("welcome-audio", { invitation: getInvitation() }, { signal });
   const payload = await response.json().catch(() => ({}));

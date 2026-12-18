@@ -470,6 +470,53 @@ async function loadInvites() {
     }
 
     row.append(actionsRow);
+
+    if (item.recipientRecording) {
+      const recDiv = document.createElement("div");
+      Object.assign(recDiv.style, { background: "rgba(112, 38, 77, 0.05)", padding: "10px", borderRadius: "8px", marginTop: "8px", display: "flex", flexDirection: "column", gap: "6px" });
+      const recTitle = document.createElement("strong");
+      recTitle.textContent = "Her Memories (Recipient's Voice Message)";
+      recTitle.style.fontSize = "0.9rem";
+      recTitle.style.color = "var(--onion)";
+      const recInfo = document.createElement("small");
+      const recDate = new Date(item.recipientRecording.createdAt).toLocaleString();
+      recInfo.textContent = `Duration: ${Math.round(item.recipientRecording.duration)}s | Received: ${recDate}`;
+      recInfo.style.color = "#555";
+      recDiv.append(recTitle, recInfo);
+
+      const listenRecBtn = document.createElement("button");
+      listenRecBtn.type = "button";
+      listenRecBtn.textContent = "Listen to Her Memories";
+      Object.assign(listenRecBtn.style, { minHeight: "36px", padding: "4px 12px", fontSize: "0.85rem", background: "var(--gold)", color: "var(--plum)", border: "none", borderRadius: "18px", fontWeight: "700", cursor: "pointer" });
+      listenRecBtn.onclick = async () => {
+        listenRecBtn.disabled = true;
+        listenRecBtn.textContent = "Loading recording…";
+        try {
+          const res = await api("recipient-recording", { action: "get", invitationId: item.invitationId });
+          if (res.hasRecording && res.url) {
+            const audio = new Audio(res.url);
+            audio.onended = () => { listenRecBtn.textContent = "Listen to Her Memories"; listenRecBtn.disabled = false; };
+            audio.onerror = () => { alert("Could not play audio."); listenRecBtn.textContent = "Listen to Her Memories"; listenRecBtn.disabled = false; };
+            listenRecBtn.textContent = "Playing… (Tap to pause)";
+            listenRecBtn.onclick = () => {
+              if (audio.paused) audio.play(); else audio.pause();
+            };
+            await audio.play();
+          } else {
+            alert("Recording file not found.");
+            listenRecBtn.textContent = "Listen to Her Memories";
+            listenRecBtn.disabled = false;
+          }
+        } catch (err) {
+          alert(`Could not load recording: ${err.message}`);
+          listenRecBtn.textContent = "Listen to Her Memories";
+          listenRecBtn.disabled = false;
+        }
+      };
+      recDiv.append(listenRecBtn);
+      row.append(recDiv);
+    }
+
     $("inviteList").append(row);
   }
 }
