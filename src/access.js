@@ -41,8 +41,8 @@ export async function uploadRecipientRecording(audioData, duration, mimeType) {
   return payload;
 }
 
-export async function getWelcomeAudio(signal) {
-  const response = await post("welcome-audio", { invitation: getInvitation() }, { signal });
+export async function getWelcomeAudio(signal, part = "welcome") {
+  const response = await post("welcome-audio", { invitation: getInvitation(), part }, { signal });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(payload.error || "Welcome voice unavailable"), { status: response.status });
   if (!payload.audio) throw new Error("Welcome voice returned no audio.");

@@ -20,15 +20,35 @@
     <section class="screen" data-for="welcome">
       <p class="wordmark" tabindex="-1">LOVECRAFT</p>
       <div class="orb small" aria-hidden="true"><b></b><b></b><b></b><span></span></div>
-      <p class="welcome-words" id="welcomeWords">Welcome, Habibti. Before we begin, I want you to know that this moment is not ordinary. There’s something special waiting for you. Are you ready?</p>
+      <p class="welcome-words" id="welcomeWords" lang="ha" data-sync="pending" aria-label="Sannu Hauwa'u. Kafin mu fara, ina so ki sani cewa wannan lokacin ba na al'ada bane. Akwai wani abu na musamman da ke jiran ki. Kina shirye?">Sannu Hauwa'u. Kafin mu fara, ina so ki sani cewa wannan lokacin ba na al'ada bane. Akwai wani abu na musamman da ke jiran ki. Kina shirye?</p>
+      <p class="announcement-caption" id="announcementCaption" lang="ha" aria-live="polite" hidden></p>
       <div class="action">
-        <button id="listenBtn" class="quiet" hidden>Tap to listen</button>
+        <button id="listenBtn" class="gold listen-cta" type="button" hidden>Tap to hear your welcome</button>
+        <p id="welcomeAutoplayHint" class="welcome-autoplay-hint" hidden>Tap once to turn on sound and hear your welcome.</p>
+        <button id="continueAfterErrorBtn" class="quiet" type="button" hidden>Continue to call</button>
         <p id="welcomeStatus" role="status"></p>
-        <button id="beginBtn" class="gold" hidden>Begin Your Little Journey ❤️</button>
         <p class="small" id="micNote" hidden>Next, your phone may ask to use the microphone so you can talk.</p>
         <details class="privacy"><summary>Privacy</summary><p>Your microphone is used only during the conversation. This app does not save your audio or a transcript. Your voice is processed by Google’s Gemini service, which may keep it under Google’s own terms. The app keeps only how far you got, and when the link was used and the message played. The person who set this up may see that the link was opened.</p></details>
       </div>
     </section>
+
+    <!-- Real Incoming Phone Call Screen -->
+    <div id="incomingCallScreen" class="incoming-call-overlay" hidden>
+      <div class="call-card">
+        <div class="pulsing-rings">
+          <div class="ring"></div>
+          <div class="ring"></div>
+          <div class="caller-icon">📞</div>
+        </div>
+        <p class="call-status">Incoming Call</p>
+        <h2 class="caller-name">LOVECRAFT</h2>
+        <p class="call-sub">A special message is waiting for you.</p>
+        <div class="call-actions">
+          <button type="button" id="declineCallBtn" class="call-btn decline" aria-label="Decline Call">✕</button>
+          <button type="button" id="answerCallBtn" class="call-btn answer" aria-label="Answer Call">📞</button>
+        </div>
+      </div>
+    </div>
 
     <section class="screen" data-for="call">
       <header class="call-header"><p class="wordmark" tabindex="-1">LOVECRAFT</p><p class="sub">A little moment, just for you.</p></header>

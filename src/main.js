@@ -1,11 +1,12 @@
 import { GoogleGenAI, Modality } from "@google/genai";
 import "./style.css";
 import { createOrb } from "./orb.js";
-import { createWelcome } from "./welcome.js";
+import { createWelcomePlayer } from "./welcome.js";
 import { createJourney } from "./journey.js";
 import { createPlayer } from "./message.js";
 import { getInvitation, checkInvitation, getEphemeralToken, getWelcomeAudio, startHeartbeat, endLease , getMessage, known } from "./access.js";
 import { createRecipientRecorder } from "./recipient-recorder.js";
+import { createRingtone } from "./ringtone.js";
 
 const MODEL = "gemini-3.8-live";
 const $ = (id) => document.getElementById(id);
@@ -417,6 +418,11 @@ function cleanup() {
   }
   startBtn.disabled = false;
 }
+function stopWelcome() {
+  if (welcomePlayer) {
+    welcomePlayer.stop();
+  }
+}
 function toggleMute() {
   if (!stream) return;
   const [track] = stream.getAudioTracks?.() || [];
@@ -453,20 +459,66 @@ function interrupt(note) {
   cleanup();
   if (active) setState("error", note);
 }
-window.addEventListener("beforeunload", () => cleanup());
-window.addEventListener("pagehide", () => player?.pause());
+window.addEventListener("beforeunload", () => { stopWelcome(); cleanup(); });
+window.addEventListener("pagehide", () => { stopWelcome(); player?.pause(); });
 window.addEventListener("pagehide", () => interrupt("The call paused. Tap Reconnect to continue."));
 window.addEventListener("offline", () => interrupt("You’re offline. Reconnect when your internet is back."));
 
-const welcome = createWelcome($("welcomeWords").textContent, (state) => {
-  const done = state === "done" || state === "silent";
-  $("listenBtn").hidden = state !== "blocked";
-  $("welcomeStatus").textContent = state === "playing" ? "Playing your welcome…" : state === "silent" ? "Sound isn’t available, so here are the words." : "";
-  $("beginBtn").hidden = !done;
-  $("micNote").hidden = !done;
-}, () => getWelcomeAudio());
-$("listenBtn").addEventListener("click", () => { $("listenBtn").hidden = true; welcome.play(true); });
-$("beginBtn").addEventListener("click", () => { welcome.stop(); showScreen("call"); startCall(); });
+let callState = "WELCOME_PLAYING";
+const ringtone = createRingtone();
+
+function showIncomingCall() {
+  callState = "INCOMING_CALL";
+  $("incomingCallScreen").hidden = false;
+  ringtone.start();
+}
+
+function stopIncomingCall() {
+  ringtone.stop();
+  $("incomingCallScreen").hidden = true;
+}
+
+$("answerCallBtn").addEventListener("click", () => {
+  if (callState !== "INCOMING_CALL") return;
+  callState = "ANSWERING";
+  stopIncomingCall();
+  callState = "CONNECTING";
+  showScreen("call");
+  startCall();
+});
+
+$("declineCallBtn").addEventListener("click", () => {
+  if (callState !== "INCOMING_CALL") return;
+  callState = "DECLINED";
+  stopIncomingCall();
+  showScreen("end");
+  setState("ready", "Call declined.");
+});
+
+const welcomePlayer = createWelcomePlayer({
+  wordsEl: $("welcomeWords"),
+  statusEl: $("welcomeStatus"),
+  listenBtn: $("listenBtn"),
+  autoplayHintEl: $("welcomeAutoplayHint"),
+  announcementEl: $("announcementCaption"),
+  continueBtn: $("continueAfterErrorBtn"),
+  fetchAudio: (signal, part) => getWelcomeAudio(signal, part),
+  onState: (state) => {
+    if (state === "playing") callState = "WELCOME_PLAYING";
+    else if (state === "welcome_finished") callState = "WELCOME_FINISHED";
+    else if (state === "announcing") callState = "ANNOUNCEMENT_PLAYING";
+  },
+  onComplete: () => {
+    callState = "ANNOUNCEMENT_FINISHED";
+    showIncomingCall();
+  }
+});
+
+// Ensure welcome audio never overlaps an answered or declined call, or call end.
+$("answerCallBtn").addEventListener("click", () => stopWelcome(), { capture: true });
+$("declineCallBtn").addEventListener("click", () => stopWelcome(), { capture: true });
+endBtn.addEventListener("click", () => stopWelcome(), { capture: true });
+
 $("fallbackBtn").addEventListener("click", async () => {
   cleanup();
   try { await getMessage("skip"); known.stage = "ready"; showReady(); }
@@ -474,7 +526,6 @@ $("fallbackBtn").addEventListener("click", async () => {
 });
 $("returnBtn").addEventListener("click", () => { setState("ready"); showScreen(document.body.dataset.journey === "ready" ? "ready" : "call"); });
 $("readyEndBtn").addEventListener("click", () => { player?.pause(); showScreen("end"); });
-// Back to the companion, only if she chooses. The recording is stopped first so voices never overlap.
 $("talkBtn").addEventListener("click", () => { player?.pause(); showScreen("call"); startCall(); });
 $("reloadBtn").addEventListener("click", () => location.reload());
 window.addEventListener("hashchange", () => location.reload()); // a different link was opened
@@ -484,21 +535,25 @@ const preview = /^#preview=(welcome|call|ready)$/.exec(location.hash)?.[1];
 if (preview) {
   showScreen(preview);
   for (const button of document.querySelectorAll("button")) button.disabled = true;
-  if (preview === "welcome") { $("beginBtn").hidden = false; }
+  if (preview === "welcome") { welcomePlayer.revealStatic(); showIncomingCall(); }
   if (preview === "call") setState("listening");
   document.body.insertAdjacentHTML("afterbegin", '<p class="preview-flag">Preview — not live</p>');
 } else {
+  // Start prefetching welcome audio immediately in parallel with checkInvitation
+  // instead of waiting sequentially for the invitation check to finish first.
+  if (getInvitation()) welcomePlayer.prefetch();
+
   checkInvitation().then((result) => {
-    if (result === "ready") return showReady();
+    if (result === "ready") { stopWelcome(); return showReady(); }
     if (result === "valid" && known.stage !== "connection") {
-      // A returning visit: no replayed welcome, and no claim to remember the earlier talk.
-      $("welcomeWords").textContent = "Welcome back. Our earlier talk can’t be picked up word for word, so we’ll reconnect and carry on gently.";
-      $("beginBtn").textContent = "Continue Your Little Journey ❤️";
-      $("beginBtn").hidden = false;
-      $("micNote").hidden = false;
-      return showScreen("welcome");
+      stopWelcome();
+      welcomePlayer.revealStatic("Sannu Hauwa'u. Our earlier talk can\u2019t be picked up word for word, so we\u2019ll reconnect and carry on gently.");
+      showScreen("welcome");
+      showIncomingCall();
+      return;
     }
+    if (result !== "valid") stopWelcome();
     showScreen(result === "valid" ? "welcome" : result);
-    if (result === "valid") welcome.play();
+    if (result === "valid") welcomePlayer.start();
   });
 }

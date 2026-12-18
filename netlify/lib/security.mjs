@@ -119,15 +119,21 @@ export async function limitByIp(context, bucket, limit, windowMs = 10 * 60 * 100
 export const isUsable = (data) =>
   Boolean(data) && data.status === "active" && !data.revokedAt && data.expiresAt > Date.now();
 
-export async function findInvitation(token) {
+export async function resolveInvitation(token) {
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw INVALID();
   const found = await db().collection("invitations").where("tokenHash", "==", sha256(token)).limit(1).get();
   const doc = found.docs[0];
-  if (!doc || !isUsable(doc.data())) throw INVALID();
+  const invitation = doc?.data();
+  if (!doc || !isUsable(invitation)) throw INVALID();
   // Drafts and disabled experiences look exactly like a bad link.
-  const experience = await db().collection("experiences").doc(doc.data().experienceId).get();
-  if (experience.data()?.status !== "published") throw INVALID();
-  return doc.ref;
+  const experienceSnap = await db().collection("experiences").doc(invitation.experienceId).get();
+  const experience = experienceSnap.data();
+  if (experience?.status !== "published") throw INVALID();
+  return { ref: doc.ref, invitation, experience };
+}
+
+export async function findInvitation(token) {
+  return (await resolveInvitation(token)).ref;
 }
 
 export const isSessionId = (value) => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value);
