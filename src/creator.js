@@ -281,7 +281,7 @@ function render() {
     ["Occasion", data.occasion || "New Year 2027"],
     ["Avoiding", data.topicsToAvoid.join(", ") || "Nothing listed"],
     ["Facts given", String(data.personalFacts.length)],
-    ["Voice message", current?.hasAudio ? "Saved" : "Optional (not added)"],
+    ["Music & audio files", current?.audioCount ? `${current.audioCount} saved` : (current?.hasAudio ? "1 saved" : "Optional (not added)")],
     ["Photos", String(current?.photoCount || 0)],
     ["Status", status]
   ]) {

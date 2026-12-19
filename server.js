@@ -7,8 +7,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT) || 3000;
 const app = express();
 
-// Read raw request body so Netlify Functions receive exact JSON/text payloads
-app.use("/.netlify/functions", express.raw({ type: "*/*", limit: "2mb" }));
+// Read raw request body so Netlify Functions receive exact JSON/text payloads (mirrors Netlify 6 MB cap)
+app.use("/.netlify/functions", express.raw({ type: "*/*", limit: "6mb" }));
 
 // Proxy Netlify Functions routes to netlify/functions/*.mjs using standard Web Request/Response
 app.all("/.netlify/functions/:name", async (req, res) => {

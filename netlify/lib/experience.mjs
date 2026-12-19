@@ -80,7 +80,10 @@ export const view = (id, data) => {
     id,
     status: data.status || "draft",
     updatedAt: data.updatedAt || data.createdAt,
-    hasAudio: Boolean(data.media?.audio),
+    hasAudio: Boolean(data.media?.audio || (Array.isArray(data.media?.audioFiles) && data.media.audioFiles.length > 0)),
+    audioCount: Array.isArray(data.media?.audioFiles) && data.media.audioFiles.length > 0
+      ? data.media.audioFiles.length
+      : (data.media?.audio ? 1 : 0),
     photoCount: data.media?.photos?.length || 0,
     recipientName: data.recipientName,
     affectionateName: data.affectionateName,

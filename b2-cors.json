@@ -2,7 +2,7 @@
   "CORSRules": [
     {
       "AllowedOrigins": [
-        "https://endearing-sundae-3e53e3.netlify.app",
+        "https://willowy-sawine-255bca.netlify.app",
         "https://*.netlify.app",
         "http://localhost:3000",
         "http://127.0.0.1:3000"
