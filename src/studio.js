@@ -222,7 +222,7 @@ const put = (url, headers, blob, progress) => new Promise((done, failed) => {
     failed(err);
   };
   xhr.onerror = () => {
-    const err = new Error("Direct upload to Backblaze B2 was blocked (likely CORS: PUT / Content-Type not allowed on lovecraft-media).");
+    const err = new Error("Direct upload to Backblaze B2 was blocked (likely CORS: PUT / Content-Type not allowed on your Backblaze B2 bucket).");
     err.isCorsOrNetwork = true;
     failed(err);
   };
@@ -548,7 +548,7 @@ export function createStudio(root, api, onChange) {
 
     if (directError?.isCorsOrNetwork && blob.size > maxDirect) {
       throw new Error(
-        `Direct upload to Backblaze B2 was blocked (CORS/PUT denied). Update bucket "lovecraft-media" CORS rules to allow PUT and Content-Type, or upload a file under ${Math.round(maxDirect / (1024 * 1024))} MB.`
+        `Direct upload to Backblaze B2 was blocked (CORS/PUT denied). Update your Backblaze B2 bucket CORS rules to allow PUT and Content-Type, or upload a file under ${Math.round(maxDirect / (1024 * 1024))} MB.`
       );
     }
     throw directError || new Error("Upload failed.");

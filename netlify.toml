@@ -5,8 +5,8 @@
 
 [build.environment]
   NODE_VERSION = "22"
-  # FIREBASE_PROJECT_ID is a public Firebase Web SDK identifier bundled into the frontend; all real secrets remain scanned.
-  SECRETS_SCAN_OMIT_KEYS = "FIREBASE_PROJECT_ID"
+  # Only public identifiers are omitted; all private credentials (B2_APPLICATION_KEY, B2_APPLICATION_KEY_ID, Firebase Admin, Gemini) remain scanned.
+  SECRETS_SCAN_OMIT_KEYS = "FIREBASE_PROJECT_ID,B2_BUCKET_NAME"
 
 [functions]
   external_node_modules = ["firebase-admin"]
