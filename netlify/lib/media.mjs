@@ -122,12 +122,15 @@ export function extForMime(mimeType, fallback = "bin") {
   return MIME_EXT[mimeType] || fallback;
 }
 
-// Clear invitation-scoped storage prefix with UUID to guarantee zero overwrites.
-export function makeMediaKey(experienceId, kind, fileName, mimeType) {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Clear invitation-scoped storage prefix with UUID to guarantee zero overwrites while allowing idempotent retries.
+export function makeMediaKey(experienceId, kind, fileName, mimeType, clientUploadId = "") {
   const folder = kind === "photo" ? "images" : "audio";
   const slug = safeSlug(fileName, kind === "photo" ? "image" : "audio");
   const ext = extForMime(mimeType, kind === "photo" ? "jpg" : "bin");
-  return `invitations/${experienceId}/${folder}/${randomUUID()}-${slug}.${ext}`;
+  const idPart = UUID_RE.test(String(clientUploadId || "")) ? String(clientUploadId).toLowerCase() : randomUUID();
+  return `invitations/${experienceId}/${folder}/${idPart}-${slug}.${ext}`;
 }
 
 // Supports both newly stored `objectKey` and legacy `path` records in Firestore.

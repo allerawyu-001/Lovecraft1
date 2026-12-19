@@ -84,7 +84,12 @@ async function request(url, body, headers = {}) {
       (ours && response.status === 404
         ? "The LOVECRAFT server functions were not found (404). Deploy from Git or with the Netlify CLI."
         : `The server returned an error (${response.status}).`);
-    throw Object.assign(new Error(message), { status: response.status });
+    const err = Object.assign(new Error(message), {
+      status: response.status,
+      ...(data.stage && { stage: data.stage }),
+      ...(data.code && { code: data.code })
+    });
+    throw err;
   }
   return data;
 }

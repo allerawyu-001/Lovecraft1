@@ -50,119 +50,157 @@ const summarize = (media = {}) => {
   };
 };
 
-async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, duration, peaks, replaceId, now }) {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const cleanForFirestore = (value) => {
+  if (Array.isArray(value)) return value.map(cleanForFirestore);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) out[k] = cleanForFirestore(v);
+    }
+    return out;
+  }
+  return value;
+};
+
+async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, duration, peaks, replaceId, clientUploadId, now }) {
   let old = "";
   let savedItem = null;
-  await db().runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const media = snap.data()?.media || {};
-    const photos = sortedPhotos(media.photos || []);
-    const audioFiles = normalizeAudioFiles(media);
+  let deduplicated = false;
+  const uploadId = UUID_RE.test(String(clientUploadId || "")) ? String(clientUploadId).toLowerCase() : null;
+  try {
+    await db().runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const media = snap.data()?.media || {};
+      const photos = sortedPhotos(media.photos || []);
+      const audioFiles = normalizeAudioFiles(media);
 
-    if (kind === "audio") {
-      const idx = replaceId ? audioFiles.findIndex((a) => a.id === replaceId) : -1;
-      if (replaceId && idx < 0) throw bad("That audio file no longer exists.");
-      const cleanDuration = typeof duration === "number" && Number.isFinite(duration) && duration > 0
-        ? Math.round(duration * 10) / 10
-        : null;
-      const cleanPeaks = validPeaks(peaks) ? peaks : defaultPeaks();
-      const record = {
-        id: idx >= 0 ? audioFiles[idx].id : randomUUID(),
-        invitationId: id,
-        experienceId: id,
-        fileName: sanitizeFileName(fileName, `audio-${audioFiles.length + 1}`),
-        fileType: "audio",
-        objectKey: key,
-        path: key,
-        contentType: type,
-        mimeType: type,
-        size,
-        duration: cleanDuration ?? 60,
-        durationKnown: cleanDuration !== null,
-        peaks: cleanPeaks,
-        order: idx >= 0 ? audioFiles[idx].order : audioFiles.length,
-        uploadedAt: now,
-        status: "uploaded"
-      };
-      if (idx >= 0) {
-        old = keyOf(audioFiles[idx]);
-        audioFiles[idx] = record;
-      } else {
-        if (audioFiles.length >= LIMITS.audioFiles) {
-          throw bad(`You can add up to ${LIMITS.audioFiles} audio files.`);
+      if (uploadId) {
+        const existing = kind === "audio"
+          ? audioFiles.find((a) => a.clientUploadId === uploadId || keyOf(a) === key)
+          : photos.find((p) => p.clientUploadId === uploadId || keyOf(p) === key);
+        if (existing) {
+          savedItem = existing;
+          deduplicated = true;
+          return;
         }
-        audioFiles.push(record);
       }
-      const orderedAudio = audioFiles.map((a, i) => ({ ...a, order: i }));
-      const primary = orderedAudio[0] || null;
-      const adjustedPhotos = primary
-        ? photos.map((p, i) => ({ ...p, order: i, at: Math.min(p.at ?? 0, primary.duration) }))
-        : photos;
-      savedItem = record;
-      tx.update(ref, {
-        media: {
-          audio: primary,
-          audioFiles: orderedAudio,
-          photos: adjustedPhotos
-        }
-      });
-    } else {
-      const idx = replaceId ? photos.findIndex((p) => p.id === replaceId) : -1;
-      if (replaceId && idx < 0) throw bad("That photo no longer exists.");
-      const primary = audioFiles[0] || null;
-      const record = idx >= 0
-        ? {
-            ...photos[idx],
-            invitationId: id,
-            experienceId: id,
-            fileName: sanitizeFileName(fileName, photos[idx].fileName || `photo-${idx + 1}`),
-            fileType: "image",
-            objectKey: key,
-            path: key,
-            contentType: type,
-            mimeType: type,
-            size,
-            order: typeof photos[idx].order === "number" ? photos[idx].order : idx,
-            uploadedAt: now,
-            status: "uploaded"
+
+      if (kind === "audio") {
+        const idx = replaceId ? audioFiles.findIndex((a) => a.id === replaceId) : -1;
+        if (replaceId && idx < 0) throw bad("That audio file no longer exists.");
+        const cleanDuration = typeof duration === "number" && Number.isFinite(duration) && duration > 0
+          ? Math.round(duration * 10) / 10
+          : null;
+        const cleanPeaks = validPeaks(peaks) ? peaks : defaultPeaks();
+        const record = {
+          id: idx >= 0 ? audioFiles[idx].id : randomUUID(),
+          ...(uploadId && { clientUploadId: uploadId }),
+          invitationId: id,
+          experienceId: id,
+          fileName: sanitizeFileName(fileName, `audio-${audioFiles.length + 1}`),
+          fileType: "audio",
+          objectKey: key,
+          path: key,
+          contentType: type,
+          mimeType: type,
+          size,
+          duration: cleanDuration ?? 60,
+          durationKnown: cleanDuration !== null,
+          peaks: cleanPeaks,
+          order: idx >= 0 ? audioFiles[idx].order : audioFiles.length,
+          uploadedAt: now,
+          status: "uploaded"
+        };
+        if (idx >= 0) {
+          old = keyOf(audioFiles[idx]);
+          audioFiles[idx] = record;
+        } else {
+          if (audioFiles.length >= LIMITS.audioFiles) {
+            throw bad(`You can add up to ${LIMITS.audioFiles} audio files.`);
           }
-        : {
-            id: randomUUID(),
-            invitationId: id,
-            experienceId: id,
-            fileName: sanitizeFileName(fileName, `photo-${photos.length + 1}`),
-            fileType: "image",
-            objectKey: key,
-            path: key,
-            contentType: type,
-            mimeType: type,
-            size,
-            order: photos.length,
-            at: Math.min(photos.length * 10, primary?.duration ?? LIMITS.seconds),
-            caption: "",
-            uploadedAt: now,
-            status: "uploaded"
-          };
-      if (idx >= 0) {
-        old = keyOf(photos[idx]);
-        photos[idx] = record;
+          audioFiles.push(record);
+        }
+        const orderedAudio = audioFiles.map((a, i) => ({ ...a, order: i }));
+        const primary = orderedAudio[0] || null;
+        const adjustedPhotos = primary
+          ? photos.map((p, i) => ({ ...p, order: i, at: Math.min(p.at ?? 0, primary.duration) }))
+          : photos;
+        savedItem = record;
+        tx.update(ref, {
+          media: cleanForFirestore({
+            audio: primary,
+            audioFiles: orderedAudio,
+            photos: adjustedPhotos
+          })
+        });
       } else {
-        if (photos.length >= LIMITS.photos) {
-          throw bad(`You can add up to ${LIMITS.photos} photos.`);
+        const idx = replaceId ? photos.findIndex((p) => p.id === replaceId) : -1;
+        if (replaceId && idx < 0) throw bad("That photo no longer exists.");
+        const primary = audioFiles[0] || null;
+        const record = idx >= 0
+          ? {
+              ...photos[idx],
+              ...(uploadId && { clientUploadId: uploadId }),
+              invitationId: id,
+              experienceId: id,
+              fileName: sanitizeFileName(fileName, photos[idx].fileName || `photo-${idx + 1}`),
+              fileType: "image",
+              objectKey: key,
+              path: key,
+              contentType: type,
+              mimeType: type,
+              size,
+              order: typeof photos[idx].order === "number" ? photos[idx].order : idx,
+              uploadedAt: now,
+              status: "uploaded"
+            }
+          : {
+              id: randomUUID(),
+              ...(uploadId && { clientUploadId: uploadId }),
+              invitationId: id,
+              experienceId: id,
+              fileName: sanitizeFileName(fileName, `photo-${photos.length + 1}`),
+              fileType: "image",
+              objectKey: key,
+              path: key,
+              contentType: type,
+              mimeType: type,
+              size,
+              order: photos.length,
+              at: Math.min(photos.length * 10, primary?.duration ?? LIMITS.seconds),
+              caption: "",
+              uploadedAt: now,
+              status: "uploaded"
+            };
+        if (idx >= 0) {
+          old = keyOf(photos[idx]);
+          photos[idx] = record;
+        } else {
+          if (photos.length >= LIMITS.photos) {
+            throw bad(`You can add up to ${LIMITS.photos} photos.`);
+          }
+          photos.push(record);
         }
-        photos.push(record);
+        savedItem = record;
+        tx.update(ref, {
+          media: cleanForFirestore({
+            audio: primary,
+            audioFiles,
+            photos
+          })
+        });
       }
-      savedItem = record;
-      tx.update(ref, {
-        media: {
-          audio: primary,
-          audioFiles,
-          photos
-        }
-      });
-    }
-  });
-  return { old, savedItem };
+    });
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(
+      500,
+      `File reached storage, but saving its metadata in Firestore failed (${error?.code || error?.name || "DB_ERROR"}).`,
+      { stage: "firestore_save", code: String(error?.code || error?.name || "DB_ERROR") }
+    );
+  }
+  return { old, savedItem, deduplicated };
 }
 
 export default handler(async (body, request, context) => {
@@ -230,7 +268,7 @@ export default handler(async (body, request, context) => {
     if (kind === "audio" && !body.replaceId && normalizeAudioFiles(experience.media).length >= LIMITS.audioFiles) {
       throw bad(`You can add up to ${LIMITS.audioFiles} audio files.`);
     }
-    const key = makeMediaKey(id, kind, body.fileName, normalizedType);
+    const key = makeMediaKey(id, kind, body.fileName, normalizedType, body.clientUploadId);
     const signed = await signedUpload(key, normalizedType);
     return {
       url: signed.url,
@@ -279,33 +317,37 @@ export default handler(async (body, request, context) => {
       throw bad(`Audio files can be at most ${Math.round(LIMITS.seconds / 60)} minutes.`);
     }
 
-    const key = makeMediaKey(id, kind, fileName, type);
+    const key = makeMediaKey(id, kind, fileName, type, body.clientUploadId);
+    logEvent("media_upload_direct_start", { experienceId: id, kind, size: bytes.length, contentType: type });
     await saveClean(key, bytes, type);
 
     const now = Date.now();
-    let old = "", savedItem = null;
+    let old = "", savedItem = null, deduplicated = false;
     try {
       const res = await persistMediaRecord({
-        ref, id, kind, key, fileName, type, size: bytes.length, duration, peaks, replaceId, now
+        ref, id, kind, key, fileName, type, size: bytes.length, duration, peaks, replaceId,
+        clientUploadId: body.clientUploadId, now
       });
       old = res.old;
       savedItem = res.savedItem;
+      deduplicated = res.deduplicated;
     } catch (error) {
       await remove(key);
       throw error;
     }
 
     if (old && old !== key) await remove(old);
-    logEvent("media_saved_direct", { experienceId: id, kind });
+    logEvent("media_saved_direct", { experienceId: id, kind, deduplicated });
     return {
       ok: true,
       mode: "server-proxy",
+      deduplicated,
       id: savedItem?.id,
-      key,
+      key: keyOf(savedItem) || key,
       fileName: savedItem?.fileName,
       contentType: type,
       size: bytes.length,
-      url: await signedRead(key, type)
+      url: await signedRead(keyOf(savedItem) || key, type)
     };
   }
 
@@ -387,29 +429,32 @@ export default handler(async (body, request, context) => {
     }
 
     const now = Date.now();
-    let old = "", savedItem = null;
+    let old = "", savedItem = null, deduplicated = false;
     try {
       const res = await persistMediaRecord({
-        ref, id, kind, key, fileName, type, size: bytes.length, duration, peaks, replaceId, now
+        ref, id, kind, key, fileName, type, size: bytes.length, duration, peaks, replaceId,
+        clientUploadId: body.clientUploadId, now
       });
       old = res.old;
       savedItem = res.savedItem;
+      deduplicated = res.deduplicated;
     } catch (error) {
       await remove(key);
       throw error;
     }
 
     if (old && old !== key) await remove(old);
-    logEvent("media_saved", { experienceId: id, kind });
+    logEvent("media_saved", { experienceId: id, kind, deduplicated });
     return {
       ok: true,
       mode: "b2-presigned",
+      deduplicated,
       id: savedItem?.id,
-      key,
+      key: keyOf(savedItem) || key,
       fileName: savedItem?.fileName,
       contentType: type,
       size: bytes.length,
-      url: await signedRead(key, type)
+      url: await signedRead(keyOf(savedItem) || key, type)
     };
   }
 

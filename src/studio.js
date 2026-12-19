@@ -231,11 +231,25 @@ const put = (url, headers, blob, progress) => new Promise((done, failed) => {
 });
 
 const statusLabel = (item) => {
-  if (item.state === "uploading") return `Uploading… ${item.progress}%`;
-  if (item.state === "verifying") return "Saving to B2…";
+  if (item.state === "uploading") return item.statusText || `Uploading… ${item.progress}%`;
+  if (item.state === "verifying") return item.statusText || "Saving to B2…";
   if (item.state === "done") return "Uploaded successfully";
   if (item.state === "error") return "Upload failed — Retry available";
   return "Ready to upload";
+};
+
+const newUploadId = () =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+        const r = (Math.random() * 16) | 0;
+        return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+      });
+
+const formatUploadError = (error) => {
+  const base = error?.message || "Upload failed.";
+  const tags = [error?.stage, error?.code].filter(Boolean);
+  return tags.length && !base.includes(tags[0]) ? `${base} [${tags.join(" / ")}]` : base;
 };
 
 export function createStudio(root, api, onChange) {
@@ -321,6 +335,7 @@ export function createStudio(root, api, onChange) {
       const url = URL.createObjectURL(file);
       const item = {
         localId,
+        clientUploadId: newUploadId(),
         blob: file,
         fileName: file.name || `audio-${Date.now()}`,
         contentType,
@@ -330,6 +345,7 @@ export function createStudio(root, api, onChange) {
         peaks: DEFAULT_PEAKS,
         state: "ready",
         progress: 0,
+        statusText: "",
         error: ""
       };
       audioQueue.push(item);
@@ -365,12 +381,14 @@ export function createStudio(root, api, onChange) {
       const url = URL.createObjectURL(picked);
       const item = {
         localId,
+        clientUploadId: newUploadId(),
         file: picked,
         fileName: picked.name || "photo",
         size: picked.size,
         url,
         state: "ready",
         progress: 0,
+        statusText: "",
         error: "",
         replaceId
       };
@@ -435,12 +453,14 @@ export function createStudio(root, api, onChange) {
       }
       photoQueue.push({
         localId,
+        clientUploadId: newUploadId(),
         file,
         fileName: file.name || `photo-${Date.now()}.jpg`,
         size: file.size,
         url: URL.createObjectURL(file),
         state: "ready",
         progress: 0,
+        statusText: "",
         error: "",
         replaceId: null
       });
@@ -500,29 +520,36 @@ export function createStudio(root, api, onChange) {
   // Upload via presigned B2 PUT first; if browser CORS blocks PUT and file <= 4 MB, fall back cleanly to server-side B2 upload.
   async function uploadWithFallback(kind, blob, meta, onProgress) {
     const contentType = meta.contentType || (blob.type || "").split(";")[0].toLowerCase();
+    onProgress("uploading", 10, "Preparing upload…");
     const { url, key, path, headers } = await call("uploadUrl", {
       kind,
       contentType,
       size: blob.size,
       fileName: meta.fileName,
+      clientUploadId: meta.clientUploadId || undefined,
       replaceId: meta.replaceId || undefined
     });
     const objectKey = key || path;
-    onProgress("uploading", 0);
+    onProgress("uploading", 15, "Uploading to storage…");
 
     let directError = null;
     try {
-      await put(url, headers, blob, (pct) => onProgress("uploading", pct));
-      onProgress("verifying", 100);
+      await put(url, headers, blob, (pct) => {
+        const mapped = Math.min(90, Math.max(15, Math.round(15 + pct * 0.75)));
+        onProgress("uploading", mapped, `Uploading… ${pct}%`);
+      });
+      onProgress("verifying", 92, "Verifying & saving…");
       const saved = await call("finalize", {
         kind,
         key: objectKey,
         path: objectKey,
         fileName: meta.fileName,
+        clientUploadId: meta.clientUploadId || undefined,
         replaceId: meta.replaceId || undefined,
         duration: meta.duration ?? undefined,
         peaks: meta.peaks ?? undefined
       });
+      onProgress("done", 100, "Uploaded successfully");
       return saved;
     } catch (err) {
       directError = err;
@@ -531,18 +558,19 @@ export function createStudio(root, api, onChange) {
 
     const maxDirect = info?.limits?.directUploadBytes || 4 * 1024 * 1024;
     if (directError?.isCorsOrNetwork && blob.size <= maxDirect) {
-      onProgress("verifying", 55);
+      onProgress("verifying", 55, "Uploading via server…");
       const dataBase64 = await blobToBase64(blob);
       const saved = await call("uploadDirect", {
         kind,
         contentType,
         fileName: meta.fileName,
+        clientUploadId: meta.clientUploadId || undefined,
         dataBase64,
         replaceId: meta.replaceId || undefined,
         duration: meta.duration ?? undefined,
         peaks: meta.peaks ?? undefined
       });
-      onProgress("done", 100);
+      onProgress("done", 100, "Uploaded successfully");
       return saved;
     }
 
@@ -559,6 +587,7 @@ export function createStudio(root, api, onChange) {
     const mine = generation;
     item.state = "uploading";
     item.progress = 5;
+    item.statusText = "Preparing picture…";
     item.error = "";
     render();
     try {
@@ -568,24 +597,27 @@ export function createStudio(root, api, onChange) {
       await uploadWithFallback(
         "photo",
         cleaned,
-        { fileName: item.fileName, contentType, replaceId: item.replaceId },
-        (st, pct) => {
+        { fileName: item.fileName, contentType, replaceId: item.replaceId, clientUploadId: item.clientUploadId },
+        (st, pct, text) => {
           if (mine !== generation) return;
           item.state = st;
           item.progress = pct;
-          renderQueueItemProgress(item.localId, st, pct);
+          item.statusText = text || "";
+          renderQueueItemProgress(item.localId, st, pct, text);
         }
       );
       if (mine !== generation) return false;
       item.state = "done";
       item.progress = 100;
+      item.statusText = "Uploaded successfully";
       item.error = "";
       return true;
     } catch (error) {
       if (mine !== generation) return false;
       item.state = "error";
       item.progress = 0;
-      item.error = error?.message || "Upload failed.";
+      item.statusText = "";
+      item.error = formatUploadError(error);
       render();
       return false;
     }
@@ -596,6 +628,7 @@ export function createStudio(root, api, onChange) {
     const mine = generation;
     item.state = "uploading";
     item.progress = 5;
+    item.statusText = "Preparing audio…";
     item.error = "";
     render();
     try {
@@ -615,32 +648,36 @@ export function createStudio(root, api, onChange) {
         {
           fileName: item.fileName,
           contentType: item.contentType,
+          clientUploadId: item.clientUploadId,
           duration: item.duration,
           peaks: item.peaks
         },
-        (st, pct) => {
+        (st, pct, text) => {
           if (mine !== generation) return;
           item.state = st;
           item.progress = pct;
-          renderQueueItemProgress(item.localId, st, pct);
+          item.statusText = text || "";
+          renderQueueItemProgress(item.localId, st, pct, text);
         }
       );
       if (mine !== generation) return false;
       item.state = "done";
       item.progress = 100;
+      item.statusText = "Uploaded successfully";
       item.error = "";
       return true;
     } catch (error) {
       if (mine !== generation) return false;
       item.state = "error";
       item.progress = 0;
-      item.error = error?.message || "Upload failed.";
+      item.statusText = "";
+      item.error = formatUploadError(error);
       render();
       return false;
     }
   }
 
-  function renderQueueItemProgress(localId, st, pct) {
+  function renderQueueItemProgress(localId, st, pct, text = "") {
     const row = root.querySelector(`[data-local-id="${localId}"]`);
     if (!row) return;
     const bar = row.querySelector("progress");
@@ -651,7 +688,7 @@ export function createStudio(root, api, onChange) {
     }
     if (badge) {
       badge.className = `media-badge is-${st}`;
-      badge.textContent = st === "verifying" ? "Saving to B2…" : st === "done" ? "Uploaded successfully" : `Uploading… ${pct}%`;
+      badge.textContent = text || (st === "verifying" ? "Saving to B2…" : st === "done" ? "Uploaded successfully" : `Uploading… ${pct}%`);
     }
   }
 

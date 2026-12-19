@@ -10,7 +10,7 @@ import {
   ListObjectsV2Command
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { env } from "./security.mjs";
+import { env, HttpError } from "./security.mjs";
 
 const PRIVATE_HOST = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0|\[::1?\])/i;
 let cachedKey = "";
@@ -23,12 +23,57 @@ export function normalizeEndpoint(raw) {
   try {
     parsed = new URL(withScheme);
   } catch {
-    throw new Error("Invalid B2_ENDPOINT configuration.");
+    throw new HttpError(503, "Invalid B2_ENDPOINT configuration. Use https://s3.<region>.backblazeb2.com.", {
+      stage: "b2_config",
+      code: "INVALID_B2_ENDPOINT"
+    });
   }
   if (parsed.protocol !== "https:" || PRIVATE_HOST.test(parsed.hostname)) {
-    throw new Error("B2_ENDPOINT must be a public HTTPS endpoint.");
+    throw new HttpError(503, "B2_ENDPOINT must be a public HTTPS endpoint (e.g. https://s3.us-east-005.backblazeb2.com).", {
+      stage: "b2_config",
+      code: "INVALID_B2_ENDPOINT"
+    });
   }
   return parsed.origin;
+}
+
+export function toB2HttpError(error, stage = "b2_operation") {
+  if (error instanceof HttpError) return error;
+  const httpStatus = error?.$metadata?.httpStatusCode || 0;
+  const code = String(error?.Code || error?.name || "B2Error");
+  if (code === "AccessDenied" || httpStatus === 403) {
+    return new HttpError(
+      502,
+      `Backblaze B2 denied access (403 ${code}) during ${stage}. Verify the Application Key has read/write/delete/list permissions for this bucket and does not restrict the "invitations/" prefix.`,
+      { stage, code }
+    );
+  }
+  if (code === "InvalidAccessKeyId" || code === "SignatureDoesNotMatch") {
+    return new HttpError(
+      502,
+      `Backblaze B2 rejected server credentials (${code}) during ${stage}. Verify B2_APPLICATION_KEY_ID, B2_APPLICATION_KEY, and B2_REGION.`,
+      { stage, code }
+    );
+  }
+  if (code === "NoSuchBucket" || (httpStatus === 404 && code.includes("Bucket"))) {
+    return new HttpError(
+      502,
+      `Backblaze B2 bucket not found (${code}) during ${stage}. Verify B2_BUCKET_NAME and B2_ENDPOINT.`,
+      { stage, code }
+    );
+  }
+  if (code === "ENOTFOUND" || code === "ECONNREFUSED" || code === "ETIMEDOUT" || code === "TimeoutError") {
+    return new HttpError(
+      502,
+      `Server could not reach Backblaze B2 (${code}) during ${stage}. Verify B2_ENDPOINT.`,
+      { stage, code }
+    );
+  }
+  return new HttpError(
+    502,
+    `Backblaze B2 storage error (${code}${httpStatus ? `, HTTP ${httpStatus}` : ""}) during ${stage}. Check Netlify function logs for details.`,
+    { stage, code }
+  );
 }
 
 export function b2Config() {
@@ -66,24 +111,32 @@ export function s3Client() {
 }
 
 export async function presignPut({ key, contentType, expiresIn = 600 }) {
-  const { client, bucket } = s3Client();
-  const command = new PutObjectCommand({
-    Bucket: bucket,
-    Key: key,
-    ContentType: contentType
-  });
-  const url = await getSignedUrl(client, command, { expiresIn });
-  return { url, headers: { "Content-Type": contentType }, expiresIn };
+  try {
+    const { client, bucket } = s3Client();
+    const command = new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      ContentType: contentType
+    });
+    const url = await getSignedUrl(client, command, { expiresIn });
+    return { url, headers: { "Content-Type": contentType }, expiresIn };
+  } catch (error) {
+    throw toB2HttpError(error, "b2_presign_put");
+  }
 }
 
 export async function presignGet({ key, expiresIn = 600, responseContentType }) {
-  const { client, bucket } = s3Client();
-  const command = new GetObjectCommand({
-    Bucket: bucket,
-    Key: key,
-    ...(responseContentType ? { ResponseContentType: responseContentType } : {})
-  });
-  return getSignedUrl(client, command, { expiresIn });
+  try {
+    const { client, bucket } = s3Client();
+    const command = new GetObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      ...(responseContentType ? { ResponseContentType: responseContentType } : {})
+    });
+    return getSignedUrl(client, command, { expiresIn });
+  } catch (error) {
+    throw toB2HttpError(error, "b2_presign_get");
+  }
 }
 
 export async function headObject(key) {
@@ -100,33 +153,40 @@ export async function headObject(key) {
     if (code === 404 || error?.name === "NotFound" || error?.Code === "NotFound") {
       return { exists: false, size: null, contentType: null };
     }
-    throw error;
+    throw toB2HttpError(error, "b2_head");
   }
 }
 
 export async function getObjectBytes(key, maxBytes) {
-  const { client, bucket } = s3Client();
-  const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-  if (typeof out.ContentLength === "number" && maxBytes && out.ContentLength > maxBytes) {
-    throw new Error("Object exceeds maximum allowed size.");
+  try {
+    const { client, bucket } = s3Client();
+    const out = await client.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+    if (typeof out.ContentLength === "number" && maxBytes && out.ContentLength > maxBytes) {
+      throw new HttpError(400, "Object exceeds maximum allowed size.", { stage: "b2_get", code: "TOO_LARGE" });
+    }
+    const arr = await out.Body.transformToByteArray();
+    const buf = Buffer.from(arr);
+    if (maxBytes && buf.length > maxBytes) {
+      throw new HttpError(400, "Object exceeds maximum allowed size.", { stage: "b2_get", code: "TOO_LARGE" });
+    }
+    return buf;
+  } catch (error) {
+    throw toB2HttpError(error, "b2_get");
   }
-  const arr = await out.Body.transformToByteArray();
-  const buf = Buffer.from(arr);
-  if (maxBytes && buf.length > maxBytes) {
-    throw new Error("Object exceeds maximum allowed size.");
-  }
-  return buf;
 }
 
-export async function putObjectBytes({ key, bytes, contentType, cacheControl = "private, no-store" }) {
-  const { client, bucket } = s3Client();
-  await client.send(new PutObjectCommand({
-    Bucket: bucket,
-    Key: key,
-    Body: bytes,
-    ContentType: contentType,
-    CacheControl: cacheControl
-  }));
+export async function putObjectBytes({ key, bytes, contentType }) {
+  try {
+    const { client, bucket } = s3Client();
+    await client.send(new PutObjectCommand({
+      Bucket: bucket,
+      Key: key,
+      Body: bytes,
+      ContentType: contentType
+    }));
+  } catch (error) {
+    throw toB2HttpError(error, "b2_put");
+  }
 }
 
 export async function deleteObject(key) {

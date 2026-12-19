@@ -8,7 +8,12 @@ export const MAX_CREATOR_ACCOUNTS = 2;
 const DEFAULT_FIREBASE_PROJECT_ID = "lovecraft-4852a";
 
 export class HttpError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, meta = {}) {
+    super(message);
+    this.status = status;
+    if (meta.stage) this.stage = meta.stage;
+    if (meta.code) this.code = meta.code;
+  }
 }
 export class MissingEnvError extends HttpError {
   constructor(name) {
@@ -72,6 +77,15 @@ export const logEvent = (event, details = {}) => console.log(JSON.stringify({ ev
 
 const json = (body, status) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
+const sanitizeLogText = (value) =>
+  String(value || "")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
+    .replace(/K00[A-Za-z0-9+/=_-]{16,}/g, "[REDACTED_KEY]")
+    .replace(/AIza[A-Za-z0-9_-]{20,}/g, "[REDACTED_KEY]")
+    .replace(/(X-Amz-Signature|X-Amz-Credential|Signature|AWSAccessKeyId)=[^&\s]+/gi, "$1=[REDACTED]")
+    .replace(/-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----/g, "[REDACTED_PEM]")
+    .slice(0, 240);
+
 export function handler(run) {
   return async (request, context) => {
     if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
@@ -83,19 +97,34 @@ export function handler(run) {
       if (error instanceof HttpError) {
         logEvent(error.missingEnv ? "service_unavailable" : "request_rejected", {
           status: error.status,
-          ...(error.missingEnv && { missingEnv: error.missingEnv })
+          ...(error.stage && { stage: error.stage }),
+          ...(error.code && { code: error.code }),
+          ...(error.missingEnv && { missingEnv: error.missingEnv }),
+          reason: sanitizeLogText(error.message)
         });
-        return json({ error: error.message }, error.status);
+        return json({
+          error: error.message,
+          ...(error.stage && { stage: error.stage }),
+          ...(error.code && { code: error.code })
+        }, error.status);
       }
+      const errCode = error?.Code ?? error?.status ?? error?.code ?? error?.$metadata?.httpStatusCode;
       logEvent("server_error", {
         name: error?.name,
-        code: error?.status ?? error?.code,
-        ...(error?.missingEnv && { missingEnv: error.missingEnv })
+        code: errCode,
+        httpStatus: error?.$metadata?.httpStatusCode,
+        ...(error?.stage && { stage: error.stage }),
+        ...(error?.missingEnv && { missingEnv: error.missingEnv }),
+        reason: sanitizeLogText(error?.message)
       });
       const message = error?.missingEnv
         ? `Server configuration is incomplete (missing ${error.missingEnv}).`
         : "Something went wrong. Please try again later.";
-      return json({ error: message }, 500);
+      return json({
+        error: message,
+        ...(error?.stage && { stage: error.stage }),
+        ...(errCode && { code: String(errCode) })
+      }, 500);
     }
   };
 }
