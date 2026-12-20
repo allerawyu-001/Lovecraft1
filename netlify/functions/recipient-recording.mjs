@@ -1,6 +1,13 @@
-// Secure recipient personal memory recording upload and creator retrieval.
+// Secure recipient personal memory recording upload and creator retrieval backed by Cloudinary.
 import { HttpError, handler, db, limitByIp, findInvitation, requireCreatorAccess, logEvent } from "../lib/security.mjs";
-import { sniff, signedRead, saveClean } from "../lib/media.mjs";
+import {
+  sniff,
+  stripMp3Tags,
+  makeRecipientPublicId,
+  uploadCleanBuffer,
+  signedAssetUrl,
+  isCloudinaryAsset
+} from "../lib/media.mjs";
 import { randomUUID } from "node:crypto";
 
 export default handler(async (body, request, context) => {
@@ -16,38 +23,54 @@ export default handler(async (body, request, context) => {
     const experience = experienceDoc.data();
     if (!experience || experience.status !== "published") throw new HttpError(403, "Experience not published.");
 
-    const creatorUid = experience.ownerUid;
     const { audioData, duration, mimeType } = body;
     if (typeof audioData !== "string" || !audioData.length) throw new HttpError(400, "Audio data required.");
     if (typeof duration !== "number" || duration < 1 || duration > 180) throw new HttpError(400, "Invalid duration.");
 
-    const buffer = Buffer.from(audioData, "base64");
-    if (buffer.length > 15 * 1024 * 1024) throw new HttpError(400, "Audio file is too large (max 15MB).");
+    let buffer = Buffer.from(audioData, "base64");
+    if (!buffer.length || buffer.length > 4 * 1024 * 1024) {
+      throw new HttpError(400, "Audio recording is too large (max 4 MB).");
+    }
 
-    const detectedMime = sniff("audio", buffer) || mimeType || "audio/webm";
+    const detectedMime = sniff("audio", buffer) || (String(mimeType || "").startsWith("audio/") ? mimeType : "audio/webm");
     if (!detectedMime.startsWith("audio/")) throw new HttpError(400, "Invalid audio format.");
+    if (detectedMime === "audio/mpeg") buffer = stripMp3Tags(buffer);
 
     const memoryId = randomUUID();
-    const objectKey = `creators/${creatorUid}/${experienceId}/recipients/${ref.id}/memory-${memoryId}.webm`;
+    const publicId = makeRecipientPublicId(experienceId, ref.id, memoryId);
 
-    await saveClean(objectKey, buffer, detectedMime);
+    // Cloudinary stores audio under resource_type: "video".
+    const asset = await uploadCleanBuffer({
+      bytes: buffer,
+      publicId,
+      resourceType: "video",
+      contentType: detectedMime
+    });
 
     const recordingMeta = {
-      objectKey,
-      duration: Math.round(duration * 10) / 10,
+      storageProvider: "cloudinary",
+      publicId: asset.public_id,
+      resourceType: asset.resource_type || "video",
+      deliveryType: "authenticated",
+      format: asset.format || undefined,
+      version: asset.version || undefined,
+      mediaCategory: "audio",
+      duration: Math.round((asset.duration || duration) * 10) / 10,
       createdAt: Date.now(),
-      size: buffer.length,
+      size: asset.bytes ?? buffer.length,
       contentType: detectedMime,
+      mimeType: detectedMime,
       status: "uploaded"
     };
+    const cleaned = Object.fromEntries(Object.entries(recordingMeta).filter(([, v]) => v !== undefined));
 
     await ref.update({
-      recipientRecording: recordingMeta,
+      recipientRecording: cleaned,
       journeyStage: "ready"
     });
 
     logEvent("recipient_recording_uploaded", { invitationId: ref.id, experienceId });
-    return { ok: true, status: "uploaded", duration: recordingMeta.duration };
+    return { ok: true, status: "uploaded", duration: cleaned.duration };
   }
 
   if (body.action === "get") {
@@ -66,17 +89,23 @@ export default handler(async (body, request, context) => {
     if (!expData || !access.owns(expData.ownerUid)) throw new HttpError(403, "Forbidden");
 
     const rec = invData.recipientRecording;
-    if (!rec || !rec.objectKey) {
-      return { hasRecording: false };
+    if (!rec) return { hasRecording: false };
+    if (!isCloudinaryAsset(rec)) {
+      return {
+        hasRecording: false,
+        legacyUnavailable: true,
+        duration: rec.duration,
+        createdAt: rec.createdAt
+      };
     }
 
-    const url = await signedRead(rec.objectKey, rec.contentType || "audio/webm");
+    const url = signedAssetUrl(rec);
     return {
       hasRecording: true,
       duration: rec.duration,
       createdAt: rec.createdAt,
       size: rec.size,
-      contentType: rec.contentType,
+      contentType: rec.contentType || rec.mimeType,
       status: rec.status,
       url
     };

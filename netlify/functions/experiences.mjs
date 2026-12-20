@@ -39,10 +39,7 @@ export default handler(async (body, request, context) => {
     const old = (await all.doc(body.id).get()).data();
     if (!owns(old?.ownerUid)) throw NOT_FOUND();
     if (old.status === "published") throw new HttpError(409, "Disable the experience before deleting it.");
-    const storageOwner = old.ownerUid || uid;
-    await removeAll(`invitations/${body.id}/`); // new invitation-scoped images & audio
-    await removeAll(`creators/${storageOwner}/${body.id}/`); // legacy files, including abandoned uploads
-    if (storageOwner !== uid) await removeAll(`creators/${uid}/${body.id}/`);
+    await removeAll(`lovecraft/invitations/${body.id}/`).catch(() => {});
     const links = await db().collection("invitations").where("experienceId", "==", body.id).limit(200).get();
     for (const link of links.docs) await link.ref.delete();
     await all.doc(body.id).delete();

@@ -5,7 +5,8 @@
 
 [build.environment]
   NODE_VERSION = "22"
-  # Only public identifiers are omitted; all private credentials (B2_APPLICATION_KEY, B2_APPLICATION_KEY_ID, Firebase Admin, Gemini) remain scanned.
+  # Only public identifiers are omitted; all private credentials (CLOUDINARY_API_SECRET, CLOUDINARY_API_KEY, Firebase Admin, Gemini, and any legacy B2 keys) remain scanned.
+  # B2_BUCKET_NAME can be removed from this list once obsolete B2 variables are deleted from Netlify after production verification.
   SECRETS_SCAN_OMIT_KEYS = "FIREBASE_PROJECT_ID,B2_BUCKET_NAME"
 
 [functions]
@@ -60,7 +61,7 @@
 [[headers]]
   for = "/*"
   [headers.values]
-    Content-Security-Policy-Report-Only = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://*.backblazeb2.com https://storage.googleapis.com; media-src 'self' blob: data: https://*.backblazeb2.com https://storage.googleapis.com; connect-src 'self' https://*.backblazeb2.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://*.googleapis.com; frame-src 'self'"
+    Content-Security-Policy-Report-Only = "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https://res.cloudinary.com https://storage.googleapis.com; media-src 'self' blob: data: https://res.cloudinary.com https://storage.googleapis.com; connect-src 'self' https://api.cloudinary.com https://res.cloudinary.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://generativelanguage.googleapis.com wss://generativelanguage.googleapis.com https://*.googleapis.com; frame-src 'self'"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
     Permissions-Policy = "microphone=(self), camera=(), geolocation=()"

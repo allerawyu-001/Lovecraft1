@@ -10,3 +10,6 @@
 .play-row{display:flex;gap:10px}.volume{display:flex;gap:10px;align-items:center;font-size:.85rem}.volume input{accent-color:#D6B46A;min-height:44px}
 @media (prefers-reduced-motion:reduce){.photo img{transition:none}}
 .volume{white-space:nowrap}
+.video-list{width:100%;display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.video-item{margin:0;width:100%}
+.video-item video{display:block;width:100%;max-height:360px;border-radius:12px;background:#1a0a13}

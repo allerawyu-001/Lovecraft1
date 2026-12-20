@@ -1,38 +1,58 @@
-// Creator-only media management backed by Backblaze B2 private storage.
-// Every action checks creator sign-in, ownership, and strict key confinement.
+// Creator-only media management backed by Cloudinary authenticated storage.
+// Every action checks creator sign-in, ownership, strict public_id confinement, and resource_type validation.
 import { randomUUID } from "node:crypto";
 import { HttpError, handler, db, limitByIp, requireCreatorAccess, logEvent } from "../lib/security.mjs";
 import {
   LIMITS,
   TYPES,
+  resourceTypeForKind,
+  mediaCategoryForKind,
   keyOf,
+  isCloudinaryAsset,
   normalizeContentType,
+  isAllowedFormat,
+  mimeFromFormat,
   sanitizeFileName,
-  makeMediaKey,
-  isValidExperienceKey,
+  makePublicId,
+  isValidExperiencePublicId,
   sniff,
   stripMp3Tags,
   hasExif,
   defaultPeaks,
-  signedUpload,
-  signedRead,
-  head,
-  download,
-  saveClean,
-  remove,
+  signedUploadParams,
+  uploadCleanBuffer,
+  lookupAsset,
+  signedAssetUrl,
+  signedAssetDownloadUrl,
+  removeAsset,
   experienceRef,
   sortedPhotos,
   normalizeAudioFiles,
+  normalizeVideos,
   playable
 } from "../lib/media.mjs";
 
 const bad = (message) => new HttpError(400, message);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const validPeaks = (peaks) =>
   Array.isArray(peaks) && peaks.length === 48 && peaks.every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 1);
 
+const cleanForFirestore = (value) => {
+  if (Array.isArray(value)) return value.map(cleanForFirestore);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) out[k] = cleanForFirestore(v);
+    }
+    return out;
+  }
+  return value;
+};
+
 const summarize = (media = {}) => {
   const audioFiles = normalizeAudioFiles(media);
+  const videos = normalizeVideos(media);
   const primary = audioFiles[0] || null;
   return {
     audio: primary
@@ -46,39 +66,62 @@ const summarize = (media = {}) => {
         }
       : null,
     audioCount: audioFiles.length,
+    videoCount: videos.length,
     photos: (media.photos || []).length
   };
 };
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const cleanForFirestore = (value) => {
-  if (Array.isArray(value)) return value.map(cleanForFirestore);
-  if (value && typeof value === "object") {
-    const out = {};
-    for (const [k, v] of Object.entries(value)) {
-      if (v !== undefined) out[k] = cleanForFirestore(v);
-    }
-    return out;
-  }
-  return value;
+const maxBytesForKind = (kind) => {
+  if (kind === "photo") return LIMITS.photoBytes;
+  if (kind === "video") return LIMITS.videoBytes;
+  return LIMITS.audioBytes;
 };
 
-async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, duration, peaks, replaceId, clientUploadId, now }) {
-  let old = "";
+const sizeErrorForKind = (kind) => {
+  if (kind === "photo") return "Photos can be at most 2 MB.";
+  if (kind === "video") return "Videos can be at most 50 MB.";
+  return "Audio files can be at most 20 MB.";
+};
+
+async function persistMediaRecord({
+  ref,
+  id,
+  kind,
+  asset,
+  fileName,
+  mimeType,
+  duration,
+  peaks,
+  replaceId,
+  clientUploadId,
+  now
+}) {
+  let oldItem = null;
   let savedItem = null;
   let deduplicated = false;
   const uploadId = UUID_RE.test(String(clientUploadId || "")) ? String(clientUploadId).toLowerCase() : null;
+  const resourceType = resourceTypeForKind(kind);
+  const mediaCategory = mediaCategoryForKind(kind);
+  const publicId = asset.public_id;
+  const serverBytes = typeof asset.bytes === "number" ? asset.bytes : null;
+  const serverDuration = typeof asset.duration === "number" && Number.isFinite(asset.duration) && asset.duration > 0
+    ? Math.round(asset.duration * 10) / 10
+    : null;
+  const clientDuration = typeof duration === "number" && Number.isFinite(duration) && duration > 0
+    ? Math.round(duration * 10) / 10
+    : null;
+
   try {
     await db().runTransaction(async (tx) => {
       const snap = await tx.get(ref);
       const media = snap.data()?.media || {};
       const photos = sortedPhotos(media.photos || []);
       const audioFiles = normalizeAudioFiles(media);
+      const videos = normalizeVideos(media);
 
       if (uploadId) {
-        const existing = kind === "audio"
-          ? audioFiles.find((a) => a.clientUploadId === uploadId || keyOf(a) === key)
-          : photos.find((p) => p.clientUploadId === uploadId || keyOf(p) === key);
+        const list = kind === "audio" ? audioFiles : kind === "video" ? videos : photos;
+        const existing = list.find((item) => item.clientUploadId === uploadId || keyOf(item) === publicId);
         if (existing) {
           savedItem = existing;
           deduplicated = true;
@@ -86,34 +129,43 @@ async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, du
         }
       }
 
+      const commonCloudinary = {
+        storageProvider: "cloudinary",
+        publicId,
+        resourceType: asset.resource_type || resourceType,
+        deliveryType: "authenticated",
+        format: asset.format || undefined,
+        version: asset.version || undefined,
+        assetId: asset.asset_id || undefined,
+        mediaCategory,
+        fileType: mediaCategory,
+        contentType: mimeType,
+        mimeType,
+        size: serverBytes,
+        ...(typeof asset.width === "number" && { width: asset.width }),
+        ...(typeof asset.height === "number" && { height: asset.height }),
+        invitationId: id,
+        experienceId: id,
+        uploadedAt: now,
+        status: "uploaded"
+      };
+
       if (kind === "audio") {
         const idx = replaceId ? audioFiles.findIndex((a) => a.id === replaceId) : -1;
         if (replaceId && idx < 0) throw bad("That audio file no longer exists.");
-        const cleanDuration = typeof duration === "number" && Number.isFinite(duration) && duration > 0
-          ? Math.round(duration * 10) / 10
-          : null;
-        const cleanPeaks = validPeaks(peaks) ? peaks : defaultPeaks();
+        const finalDuration = serverDuration ?? clientDuration;
         const record = {
           id: idx >= 0 ? audioFiles[idx].id : randomUUID(),
           ...(uploadId && { clientUploadId: uploadId }),
-          invitationId: id,
-          experienceId: id,
+          ...commonCloudinary,
           fileName: sanitizeFileName(fileName, `audio-${audioFiles.length + 1}`),
-          fileType: "audio",
-          objectKey: key,
-          path: key,
-          contentType: type,
-          mimeType: type,
-          size,
-          duration: cleanDuration ?? 60,
-          durationKnown: cleanDuration !== null,
-          peaks: cleanPeaks,
-          order: idx >= 0 ? audioFiles[idx].order : audioFiles.length,
-          uploadedAt: now,
-          status: "uploaded"
+          duration: finalDuration ?? 60,
+          durationKnown: finalDuration !== null,
+          peaks: validPeaks(peaks) ? peaks : defaultPeaks(),
+          order: idx >= 0 ? audioFiles[idx].order : audioFiles.length
         };
         if (idx >= 0) {
-          old = keyOf(audioFiles[idx]);
+          oldItem = audioFiles[idx];
           audioFiles[idx] = record;
         } else {
           if (audioFiles.length >= LIMITS.audioFiles) {
@@ -131,7 +183,41 @@ async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, du
           media: cleanForFirestore({
             audio: primary,
             audioFiles: orderedAudio,
+            videos,
             photos: adjustedPhotos
+          })
+        });
+      } else if (kind === "video") {
+        const idx = replaceId ? videos.findIndex((v) => v.id === replaceId) : -1;
+        if (replaceId && idx < 0) throw bad("That video no longer exists.");
+        const finalDuration = serverDuration ?? clientDuration;
+        const record = {
+          id: idx >= 0 ? videos[idx].id : randomUUID(),
+          ...(uploadId && { clientUploadId: uploadId }),
+          ...commonCloudinary,
+          fileName: sanitizeFileName(fileName, `video-${videos.length + 1}`),
+          duration: finalDuration ?? null,
+          durationKnown: finalDuration !== null,
+          order: idx >= 0 ? videos[idx].order : videos.length
+        };
+        if (idx >= 0) {
+          oldItem = videos[idx];
+          videos[idx] = record;
+        } else {
+          if (videos.length >= LIMITS.videos) {
+            throw bad(`You can add up to ${LIMITS.videos} videos.`);
+          }
+          videos.push(record);
+        }
+        const orderedVideos = videos.map((v, i) => ({ ...v, order: i }));
+        const primary = audioFiles[0] || null;
+        savedItem = record;
+        tx.update(ref, {
+          media: cleanForFirestore({
+            audio: primary,
+            audioFiles,
+            videos: orderedVideos,
+            photos
           })
         });
       } else {
@@ -142,39 +228,21 @@ async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, du
           ? {
               ...photos[idx],
               ...(uploadId && { clientUploadId: uploadId }),
-              invitationId: id,
-              experienceId: id,
+              ...commonCloudinary,
               fileName: sanitizeFileName(fileName, photos[idx].fileName || `photo-${idx + 1}`),
-              fileType: "image",
-              objectKey: key,
-              path: key,
-              contentType: type,
-              mimeType: type,
-              size,
-              order: typeof photos[idx].order === "number" ? photos[idx].order : idx,
-              uploadedAt: now,
-              status: "uploaded"
+              order: typeof photos[idx].order === "number" ? photos[idx].order : idx
             }
           : {
               id: randomUUID(),
               ...(uploadId && { clientUploadId: uploadId }),
-              invitationId: id,
-              experienceId: id,
+              ...commonCloudinary,
               fileName: sanitizeFileName(fileName, `photo-${photos.length + 1}`),
-              fileType: "image",
-              objectKey: key,
-              path: key,
-              contentType: type,
-              mimeType: type,
-              size,
               order: photos.length,
               at: Math.min(photos.length * 10, primary?.duration ?? LIMITS.seconds),
-              caption: "",
-              uploadedAt: now,
-              status: "uploaded"
+              caption: ""
             };
         if (idx >= 0) {
-          old = keyOf(photos[idx]);
+          oldItem = photos[idx];
           photos[idx] = record;
         } else {
           if (photos.length >= LIMITS.photos) {
@@ -187,6 +255,7 @@ async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, du
           media: cleanForFirestore({
             audio: primary,
             audioFiles,
+            videos,
             photos
           })
         });
@@ -196,11 +265,39 @@ async function persistMediaRecord({ ref, id, kind, key, fileName, type, size, du
     if (error instanceof HttpError) throw error;
     throw new HttpError(
       500,
-      `File reached storage, but saving its metadata in Firestore failed (${error?.code || error?.name || "DB_ERROR"}).`,
+      `File reached Cloudinary, but saving its metadata in Firestore failed (${error?.code || error?.name || "DB_ERROR"}).`,
       { stage: "firestore_save", code: String(error?.code || error?.name || "DB_ERROR") }
     );
   }
-  return { old, savedItem, deduplicated };
+  return { oldItem, savedItem, deduplicated };
+}
+
+function serializeListItem(item, id, kind, idx) {
+  const isCloud = isCloudinaryAsset(item);
+  const url = isCloud ? signedAssetUrl(item) : null;
+  const mediaCategory = mediaCategoryForKind(kind);
+  return {
+    id: item.id,
+    invitationId: item.invitationId || id,
+    order: typeof item.order === "number" ? item.order : idx,
+    fileName: item.fileName || `${mediaCategory} ${idx + 1}`,
+    fileType: mediaCategory,
+    mediaCategory,
+    storageProvider: isCloud ? "cloudinary" : "legacy",
+    resourceType: item.resourceType || resourceTypeForKind(kind),
+    deliveryType: item.deliveryType || "authenticated",
+    format: item.format || null,
+    duration: item.duration ?? null,
+    durationKnown: item.durationKnown !== false,
+    ...(kind === "photo" && { at: item.at ?? 0, caption: item.caption || "" }),
+    mimeType: item.mimeType || null,
+    contentType: item.contentType || item.mimeType || null,
+    size: item.size || null,
+    uploadedAt: item.uploadedAt || null,
+    status: isCloud ? (item.status || "uploaded") : "legacy_unmigrated",
+    url,
+    legacyMissing: !isCloud
+  };
 }
 
 export default handler(async (body, request, context) => {
@@ -211,102 +308,83 @@ export default handler(async (body, request, context) => {
   const ref = experienceRef(id);
   const experience = (await ref.get()).data();
   if (!access.owns(experience?.ownerUid)) throw new HttpError(404, "Not found.");
-  const storageOwner = experience.ownerUid || access.uid;
 
   if (action === "get") {
     const media = experience.media || {};
     const orderedPhotos = sortedPhotos(media.photos || []);
     const orderedAudio = normalizeAudioFiles(media);
+    const orderedVideos = normalizeVideos(media);
+    const hasCloudMedia = [...orderedAudio, ...orderedVideos, ...orderedPhotos].some((i) => isCloudinaryAsset(i));
     return {
       limits: LIMITS,
       ...summarize(media),
-      player: orderedAudio.length ? await playable(media) : null,
-      audioList: await Promise.all(orderedAudio.map(async (a, idx) => ({
-        id: a.id,
-        invitationId: a.invitationId || id,
-        order: idx,
-        fileName: a.fileName,
-        fileType: "audio",
-        duration: a.duration,
-        durationKnown: a.durationKnown !== false,
-        mimeType: a.mimeType || null,
-        contentType: a.contentType || a.mimeType || null,
-        size: a.size || null,
-        uploadedAt: a.uploadedAt || null,
-        status: a.status || "uploaded",
-        url: await signedRead(keyOf(a), a.mimeType)
-      }))),
-      photoList: await Promise.all(orderedPhotos.map(async (p, idx) => ({
-        id: p.id,
-        invitationId: p.invitationId || id,
-        order: typeof p.order === "number" ? p.order : idx,
-        fileName: p.fileName || `Photo ${idx + 1}`,
-        fileType: "image",
-        at: p.at,
-        caption: p.caption || "",
-        mimeType: p.mimeType || null,
-        contentType: p.contentType || p.mimeType || null,
-        size: p.size || null,
-        uploadedAt: p.uploadedAt || null,
-        status: p.status || "uploaded",
-        url: await signedRead(keyOf(p), p.mimeType)
-      })))
+      player: hasCloudMedia ? await playable(media) : null,
+      audioList: orderedAudio.map((a, idx) => serializeListItem(a, id, "audio", idx)),
+      videoList: orderedVideos.map((v, idx) => serializeListItem(v, id, "video", idx)),
+      photoList: orderedPhotos.map((p, idx) => serializeListItem(p, id, "photo", idx))
     };
   }
 
-  if (action === "uploadUrl") {
+  if (action === "uploadSignature") {
     if (!TYPES[kind]) throw bad("Unknown media kind.");
     const normalizedType = normalizeContentType(kind, body.contentType, body.fileName);
     if (!normalizedType) throw bad("That file type is not supported.");
-    const max = kind === "audio" ? LIMITS.audioBytes : LIMITS.photoBytes;
+    const max = maxBytesForKind(kind);
     if (!Number.isInteger(body.size) || body.size < 1 || body.size > max) {
-      throw bad(kind === "photo" ? "Photos can be at most 2 MB." : "Audio files can be at most 20 MB.");
+      throw bad(sizeErrorForKind(kind));
     }
-    if (kind === "photo" && !body.replaceId && (experience.media?.photos?.length || 0) >= LIMITS.photos) {
+    const media = experience.media || {};
+    if (kind === "photo" && !body.replaceId && (media.photos?.length || 0) >= LIMITS.photos) {
       throw bad(`You can add up to ${LIMITS.photos} photos.`);
     }
-    if (kind === "audio" && !body.replaceId && normalizeAudioFiles(experience.media).length >= LIMITS.audioFiles) {
+    if (kind === "audio" && !body.replaceId && normalizeAudioFiles(media).length >= LIMITS.audioFiles) {
       throw bad(`You can add up to ${LIMITS.audioFiles} audio files.`);
     }
-    const key = makeMediaKey(id, kind, body.fileName, normalizedType, body.clientUploadId);
-    const signed = await signedUpload(key, normalizedType);
+    if (kind === "video" && !body.replaceId && normalizeVideos(media).length >= LIMITS.videos) {
+      throw bad(`You can add up to ${LIMITS.videos} videos.`);
+    }
+
+    const resourceType = resourceTypeForKind(kind);
+    const publicId = makePublicId(id, kind, body.fileName, body.clientUploadId);
+    const signed = signedUploadParams({ publicId, resourceType });
+    logEvent("cloudinary_upload_signed", { experienceId: id, kind, resourceType });
     return {
-      url: signed.url,
-      path: key,
-      key,
-      contentType: normalizedType,
-      headers: signed.headers,
-      expiresIn: signed.expiresIn
+      ...signed,
+      contentType: normalizedType
     };
   }
 
-  // Server-side B2 upload fallback (<= 4 MB binary) used automatically when direct browser PUT is blocked by B2 CORS.
+  // Server-side streaming upload fallback (<= 4 MB binary).
   if (action === "uploadDirect") {
     if (!TYPES[kind]) throw bad("Unknown media kind.");
     const { dataBase64, fileName, replaceId, duration, peaks } = body;
     if (typeof dataBase64 !== "string" || !dataBase64.length) throw bad("Missing file payload.");
     const normalizedType = normalizeContentType(kind, body.contentType, fileName);
     if (!normalizedType) throw bad("That file type is not supported.");
-    if (kind === "photo" && !replaceId && (experience.media?.photos?.length || 0) >= LIMITS.photos) {
+    const media = experience.media || {};
+    if (kind === "photo" && !replaceId && (media.photos?.length || 0) >= LIMITS.photos) {
       throw bad(`You can add up to ${LIMITS.photos} photos.`);
     }
-    if (kind === "audio" && !replaceId && normalizeAudioFiles(experience.media).length >= LIMITS.audioFiles) {
+    if (kind === "audio" && !replaceId && normalizeAudioFiles(media).length >= LIMITS.audioFiles) {
       throw bad(`You can add up to ${LIMITS.audioFiles} audio files.`);
+    }
+    if (kind === "video" && !replaceId && normalizeVideos(media).length >= LIMITS.videos) {
+      throw bad(`You can add up to ${LIMITS.videos} videos.`);
     }
 
     const rawBytes = Buffer.from(dataBase64, "base64");
-    const maxDirect = Math.min(LIMITS.directUploadBytes, kind === "audio" ? LIMITS.audioBytes : LIMITS.photoBytes);
+    const maxDirect = Math.min(LIMITS.directUploadBytes, maxBytesForKind(kind));
     if (!rawBytes.length || rawBytes.length > maxDirect) {
       throw bad(
         kind === "photo"
           ? "Photos can be at most 2 MB."
-          : "Direct proxy uploads support audio up to 4 MB. Update Backblaze B2 CORS to allow PUT for larger audio files."
+          : "Server proxy uploads support files up to 4 MB. Please retry direct upload."
       );
     }
 
     let bytes = rawBytes;
     const type = sniff(kind, bytes);
-    if (!type) throw bad("That file is not a supported image or audio format.");
+    if (!type) throw bad("That file is not a supported image, audio, or video format.");
     if (kind === "photo" && hasExif(bytes)) {
       throw bad("This photo still contains camera information. Choose it again.");
     }
@@ -316,155 +394,183 @@ export default handler(async (body, request, context) => {
     if (kind === "audio" && typeof duration === "number" && Number.isFinite(duration) && duration > LIMITS.seconds + 1) {
       throw bad(`Audio files can be at most ${Math.round(LIMITS.seconds / 60)} minutes.`);
     }
+    if (kind === "video" && typeof duration === "number" && Number.isFinite(duration) && duration > LIMITS.videoSeconds + 1) {
+      throw bad(`Videos can be at most ${Math.round(LIMITS.videoSeconds / 60)} minutes.`);
+    }
 
-    const key = makeMediaKey(id, kind, fileName, type, body.clientUploadId);
-    logEvent("media_upload_direct_start", { experienceId: id, kind, size: bytes.length, contentType: type });
-    await saveClean(key, bytes, type);
+    const resourceType = resourceTypeForKind(kind);
+    const publicId = makePublicId(id, kind, fileName, body.clientUploadId);
+    logEvent("media_upload_direct_start", { experienceId: id, kind, resourceType, size: bytes.length });
 
+    let asset;
+    try {
+      asset = await uploadCleanBuffer({ bytes, publicId, resourceType, contentType: type });
+    } catch (error) {
+      // If overwrite was blocked on retry, recover existing asset cleanly.
+      if (error?.code === "ASSET_EXISTS") {
+        asset = await lookupAsset(publicId, resourceType);
+      }
+      if (!asset) throw error;
+    }
+
+    const resolvedMime = mimeFromFormat(kind, asset.format, type);
     const now = Date.now();
-    let old = "", savedItem = null, deduplicated = false;
+    let oldItem = null, savedItem = null, deduplicated = false;
     try {
       const res = await persistMediaRecord({
-        ref, id, kind, key, fileName, type, size: bytes.length, duration, peaks, replaceId,
+        ref, id, kind, asset, fileName, mimeType: resolvedMime, duration, peaks, replaceId,
         clientUploadId: body.clientUploadId, now
       });
-      old = res.old;
+      oldItem = res.oldItem;
       savedItem = res.savedItem;
       deduplicated = res.deduplicated;
     } catch (error) {
-      await remove(key);
+      if (!deduplicated) await removeAsset({ publicId: asset.public_id, resourceType });
       throw error;
     }
 
-    if (old && old !== key) await remove(old);
-    logEvent("media_saved_direct", { experienceId: id, kind, deduplicated });
+    if (oldItem && keyOf(oldItem) !== asset.public_id) await removeAsset(oldItem);
+    logEvent("media_saved_direct", { experienceId: id, kind, resourceType, deduplicated });
     return {
       ok: true,
-      mode: "server-proxy",
+      mode: "cloudinary-server",
       deduplicated,
       id: savedItem?.id,
-      key: keyOf(savedItem) || key,
+      publicId: asset.public_id,
+      resourceType: asset.resource_type || resourceType,
+      deliveryType: "authenticated",
       fileName: savedItem?.fileName,
-      contentType: type,
-      size: bytes.length,
-      url: await signedRead(keyOf(savedItem) || key, type)
+      contentType: resolvedMime,
+      size: asset.bytes ?? bytes.length,
+      url: signedAssetUrl(savedItem)
     };
   }
 
   if (action === "downloadUrl") {
     const media = experience.media || {};
+    let target = null;
     if (kind === "audio") {
       const tracks = normalizeAudioFiles(media);
-      const target = typeof body.audioId === "string"
-        ? tracks.find((a) => a.id === body.audioId)
-        : tracks[0];
-      const k = keyOf(target);
-      if (!k) throw new HttpError(404, "No saved audio recording.");
-      return { url: await signedRead(k, target.mimeType), expiresIn: 600 };
+      target = typeof body.audioId === "string" ? tracks.find((a) => a.id === body.audioId) : tracks[0];
+    } else if (kind === "video") {
+      const vids = normalizeVideos(media);
+      target = typeof body.videoId === "string" ? vids.find((v) => v.id === body.videoId) : vids[0];
+    } else if (kind === "photo" && typeof body.photoId === "string") {
+      target = (media.photos || []).find((p) => p.id === body.photoId);
     }
-    if (kind === "photo" && typeof body.photoId === "string") {
-      const photo = (media.photos || []).find((p) => p.id === body.photoId);
-      const k = keyOf(photo);
-      if (!k) throw new HttpError(404, "Photo not found.");
-      return { url: await signedRead(k, photo.mimeType), expiresIn: 600 };
-    }
-    throw bad("Specify audio or a valid photoId.");
+    if (!target) throw new HttpError(404, "Media item not found.");
+    const url = signedAssetDownloadUrl(target, { expiresIn: 600, attachment: Boolean(body.attachment) });
+    if (!url) throw new HttpError(404, "This older media item needs to be re-uploaded to Cloudinary.");
+    return { url, expiresIn: 600 };
   }
 
   if (action === "abortUpload") {
-    const key = body.key || body.path;
-    if (!isValidExperienceKey(key, storageOwner, id)) throw bad("Unknown upload.");
+    const publicId = body.publicId;
+    if (!isValidExperiencePublicId(publicId, id, kind)) throw bad("Unknown upload.");
     const media = experience.media || {};
     const committed =
-      keyOf(media.audio) === key ||
-      normalizeAudioFiles(media).some((a) => keyOf(a) === key) ||
-      (media.photos || []).some((p) => keyOf(p) === key);
-    if (!committed) await remove(key);
+      keyOf(media.audio) === publicId ||
+      normalizeAudioFiles(media).some((a) => keyOf(a) === publicId) ||
+      normalizeVideos(media).some((v) => keyOf(v) === publicId) ||
+      (media.photos || []).some((p) => keyOf(p) === publicId);
+    if (!committed) {
+      const resourceType = resourceTypeForKind(kind) || (publicId.includes("/images/") ? "image" : "video");
+      await removeAsset({ publicId, resourceType, storageProvider: "cloudinary" });
+    }
     return { ok: true };
   }
 
   if (action === "finalize") {
-    const key = body.key || body.path;
+    const publicId = body.publicId;
     const { replaceId, fileName, duration, peaks } = body;
-    if (!TYPES[kind] || !isValidExperienceKey(key, storageOwner, id, kind)) throw bad("Unknown upload.");
-    const existingAudio = normalizeAudioFiles(experience.media);
-    if (
-      keyOf(experience.media?.audio) === key ||
-      existingAudio.some((a) => keyOf(a) === key) ||
-      experience.media?.photos?.some((p) => keyOf(p) === key)
-    ) {
-      return { ok: true };
+    if (!TYPES[kind] || !isValidExperiencePublicId(publicId, id, kind)) throw bad("Unknown upload.");
+    const media = experience.media || {};
+    const existingList = kind === "audio"
+      ? normalizeAudioFiles(media)
+      : kind === "video"
+        ? normalizeVideos(media)
+        : (media.photos || []);
+    const already = existingList.find((item) => keyOf(item) === publicId);
+    if (already) {
+      return {
+        ok: true,
+        deduplicated: true,
+        id: already.id,
+        url: signedAssetUrl(already)
+      };
     }
 
-    const max = kind === "audio" ? LIMITS.audioBytes : LIMITS.photoBytes;
-    const reject = async (message) => { await remove(key); throw bad(message); };
-    const info = await head(key);
-    if (!info.exists) throw bad("The upload did not finish. Please try again.");
-    if (typeof info.size === "number" && info.size > max) {
-      await reject(kind === "photo" ? "Photos can be at most 2 MB." : "Audio files can be at most 20 MB.");
+    const resourceType = resourceTypeForKind(kind);
+    const max = maxBytesForKind(kind);
+    const asset = await lookupAsset(publicId, resourceType);
+    if (!asset) {
+      throw bad("The upload did not finish on Cloudinary. Please try again.");
+    }
+    if (asset.type !== "authenticated") {
+      await removeAsset({ publicId, resourceType, storageProvider: "cloudinary" });
+      throw bad("Uploaded asset is not set to authenticated delivery. Check the Lovecraft upload preset.");
+    }
+    if (asset.resource_type !== resourceType) {
+      await removeAsset({ publicId, resourceType: asset.resource_type, storageProvider: "cloudinary" });
+      throw bad("Uploaded asset has an unexpected resource type.");
+    }
+    if (typeof asset.bytes === "number" && asset.bytes > max) {
+      await removeAsset({ publicId, resourceType, storageProvider: "cloudinary" });
+      throw bad(sizeErrorForKind(kind));
+    }
+    if (!isAllowedFormat(kind, asset.format)) {
+      await removeAsset({ publicId, resourceType, storageProvider: "cloudinary" });
+      throw bad("That file format is not supported for this media category.");
+    }
+    const maxSeconds = kind === "video" ? LIMITS.videoSeconds : LIMITS.seconds;
+    const effectiveDuration = typeof asset.duration === "number" && asset.duration > 0 ? asset.duration : duration;
+    if ((kind === "audio" || kind === "video") && typeof effectiveDuration === "number" && Number.isFinite(effectiveDuration) && effectiveDuration > maxSeconds + 1) {
+      await removeAsset({ publicId, resourceType, storageProvider: "cloudinary" });
+      throw bad(`${kind === "video" ? "Videos" : "Audio files"} can be at most ${Math.round(maxSeconds / 60)} minutes.`);
     }
 
-    let bytes;
-    try {
-      bytes = await download(key, max);
-    } catch {
-      await reject("That file is too large or could not be read.");
-    }
-
-    const type = sniff(kind, bytes);
-    if (!type || bytes.length > max) await reject("That file is not a supported image or audio format.");
-    if (kind === "photo" && hasExif(bytes)) await reject("This photo still contains camera information. Choose it again.");
-
-    let changed = false;
-    if (type === "audio/mpeg") {
-      const stripped = stripMp3Tags(bytes);
-      if (stripped.length !== bytes.length) { bytes = stripped; changed = true; }
-    }
-    if (changed || info.contentType !== type) {
-      await saveClean(key, bytes, type);
-    }
-
-    if (kind === "audio" && typeof duration === "number" && Number.isFinite(duration) && duration > LIMITS.seconds + 1) {
-      await reject(`Audio files can be at most ${Math.round(LIMITS.seconds / 60)} minutes.`);
-    }
-
+    const fallbackMime = normalizeContentType(kind, body.contentType, fileName);
+    const resolvedMime = mimeFromFormat(kind, asset.format, fallbackMime);
     const now = Date.now();
-    let old = "", savedItem = null, deduplicated = false;
+    let oldItem = null, savedItem = null, deduplicated = false;
     try {
       const res = await persistMediaRecord({
-        ref, id, kind, key, fileName, type, size: bytes.length, duration, peaks, replaceId,
+        ref, id, kind, asset, fileName, mimeType: resolvedMime, duration, peaks, replaceId,
         clientUploadId: body.clientUploadId, now
       });
-      old = res.old;
+      oldItem = res.oldItem;
       savedItem = res.savedItem;
       deduplicated = res.deduplicated;
     } catch (error) {
-      await remove(key);
+      if (!deduplicated) await removeAsset({ publicId, resourceType, storageProvider: "cloudinary" });
       throw error;
     }
 
-    if (old && old !== key) await remove(old);
-    logEvent("media_saved", { experienceId: id, kind, deduplicated });
+    if (oldItem && keyOf(oldItem) !== asset.public_id) await removeAsset(oldItem);
+    logEvent("media_saved", { experienceId: id, kind, resourceType, deduplicated });
     return {
       ok: true,
-      mode: "b2-presigned",
+      mode: "cloudinary-signed",
       deduplicated,
       id: savedItem?.id,
-      key: keyOf(savedItem) || key,
+      publicId: asset.public_id,
+      resourceType: asset.resource_type,
+      deliveryType: "authenticated",
       fileName: savedItem?.fileName,
-      contentType: type,
-      size: bytes.length,
-      url: await signedRead(keyOf(savedItem) || key, type)
+      contentType: resolvedMime,
+      size: asset.bytes,
+      url: signedAssetUrl(savedItem)
     };
   }
 
-  if (!["timeline", "removePhoto", "removeAudio"].includes(action)) throw bad("Unknown action.");
+  if (!["timeline", "removePhoto", "removeAudio", "removeVideo"].includes(action)) throw bad("Unknown action.");
 
-  let gone;
+  let goneItem = null;
   await db().runTransaction(async (tx) => {
     const media = (await tx.get(ref)).data()?.media || {};
     let photos = sortedPhotos(media.photos || []);
     let audioFiles = normalizeAudioFiles(media);
+    let videos = normalizeVideos(media);
     let audio = audioFiles[0] || null;
 
     if (action === "removeAudio") {
@@ -474,25 +580,29 @@ export default handler(async (body, request, context) => {
         if (experience.status === "published" && audioFiles.length <= 1) {
           throw new HttpError(409, "Disable the experience before deleting its last audio file.");
         }
-        gone = keyOf(target);
+        goneItem = target;
         audioFiles = audioFiles.filter((a) => a.id !== body.audioId).map((a, idx) => ({ ...a, order: idx }));
         audio = audioFiles[0] || null;
       } else {
         if (experience.status === "published" && audioFiles.length <= 1) {
           throw new HttpError(409, "Disable the experience before deleting its recording.");
         }
-        const target = audioFiles[0];
-        gone = keyOf(target);
+        goneItem = audioFiles[0] || null;
         audioFiles = audioFiles.slice(1).map((a, idx) => ({ ...a, order: idx }));
         audio = audioFiles[0] || null;
       }
       if (audio) {
         photos = photos.map((p, idx) => ({ ...p, order: idx, at: Math.min(p.at ?? 0, audio.duration) }));
       }
+    } else if (action === "removeVideo") {
+      const target = videos.find((v) => v.id === body.videoId);
+      if (!target) throw bad("That video no longer exists.");
+      goneItem = target;
+      videos = videos.filter((v) => v.id !== body.videoId).map((v, idx) => ({ ...v, order: idx }));
     } else if (action === "removePhoto") {
       const target = photos.find((p) => p.id === body.photoId);
       if (!target) throw bad("That photo no longer exists.");
-      gone = keyOf(target);
+      goneItem = target;
       photos = sortedPhotos(photos.filter((p) => p.id !== body.photoId)).map((p, idx) => ({ ...p, order: idx }));
     } else {
       const edits = body.photos;
@@ -507,8 +617,8 @@ export default handler(async (body, request, context) => {
       });
       photos = [...photos].sort((a, b) => a.at - b.at).map((p, idx) => ({ ...p, order: idx }));
     }
-    tx.update(ref, { media: { audio, audioFiles, photos } });
+    tx.update(ref, { media: cleanForFirestore({ audio, audioFiles, videos, photos }) });
   });
-  if (gone) await remove(gone);
+  if (goneItem) await removeAsset(goneItem);
   return { ok: true };
 });

@@ -287,6 +287,7 @@ function render() {
     ["Avoiding", data.topicsToAvoid.join(", ") || "Nothing listed"],
     ["Facts given", String(data.personalFacts.length)],
     ["Music & audio files", current?.audioCount ? `${current.audioCount} saved` : (current?.hasAudio ? "1 saved" : "Optional (not added)")],
+    ["Videos", String(current?.videoCount || 0)],
     ["Photos", String(current?.photoCount || 0)],
     ["Status", status]
   ]) {
@@ -501,19 +502,23 @@ async function loadInvites() {
           if (res.hasRecording && res.url) {
             const audio = new Audio(res.url);
             audio.onended = () => { listenRecBtn.textContent = "Listen to Her Memories"; listenRecBtn.disabled = false; };
-            audio.onerror = () => { alert("Could not play audio."); listenRecBtn.textContent = "Listen to Her Memories"; listenRecBtn.disabled = false; };
+            audio.onerror = () => { say("Could not play audio."); listenRecBtn.textContent = "Listen to Her Memories"; listenRecBtn.disabled = false; };
             listenRecBtn.textContent = "Playing… (Tap to pause)";
             listenRecBtn.onclick = () => {
               if (audio.paused) audio.play(); else audio.pause();
             };
             await audio.play();
           } else {
-            alert("Recording file not found.");
+            say(
+              res.legacyUnavailable
+                ? "This older recording was stored before the Cloudinary migration and is not available here."
+                : "Recording file not found."
+            );
             listenRecBtn.textContent = "Listen to Her Memories";
             listenRecBtn.disabled = false;
           }
         } catch (err) {
-          alert(`Could not load recording: ${err.message}`);
+          say(`Could not load recording: ${err.message}`);
           listenRecBtn.textContent = "Listen to Her Memories";
           listenRecBtn.disabled = false;
         }

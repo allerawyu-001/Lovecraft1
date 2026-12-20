@@ -1,31 +1,56 @@
-// Server-only media rules and Backblaze B2 storage access.
+// Server-only media rules and Cloudinary authenticated storage access.
 import { randomUUID } from "node:crypto";
 import { db } from "./security.mjs";
 import {
-  presignPut,
-  presignGet,
-  headObject,
-  getObjectBytes,
-  putObjectBytes,
-  deleteObject,
-  deletePrefix
-} from "./b2.mjs";
+  createSignedUpload,
+  uploadBuffer,
+  getAsset,
+  signedDeliveryUrl,
+  signedDownloadUrl,
+  destroyAsset,
+  destroyPrefix
+} from "./cloudinary.mjs";
 
 // THE one place to change media limits. The dashboard reads them from the server.
 export const LIMITS = {
-  seconds: 600,
+  seconds: 600,             // max 10 min audio
+  videoSeconds: 300,        // max 5 min video
   audioBytes: 20 * 1024 * 1024,
   audioFiles: 6,
   photoBytes: 2 * 1024 * 1024,
   photos: 12,
+  videoBytes: 50 * 1024 * 1024,
+  videos: 4,
   directUploadBytes: 4 * 1024 * 1024, // safe ceiling under Netlify's 6 MB JSON payload limit
   caption: 140
 };
 
 export const TYPES = {
+  photo: ["image/jpeg", "image/png", "image/webp"],
   audio: ["audio/webm", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/aac", "audio/flac"],
-  photo: ["image/jpeg", "image/png", "image/webp"]
+  video: ["video/mp4", "video/webm", "video/quicktime", "video/ogg"]
 };
+
+// Cloudinary uses "video" resource_type for BOTH video and audio assets.
+export function resourceTypeForKind(kind) {
+  if (kind === "photo") return "image";
+  if (kind === "audio" || kind === "video") return "video";
+  return "";
+}
+
+export function mediaCategoryForKind(kind) {
+  if (kind === "photo") return "image";
+  if (kind === "audio") return "audio";
+  if (kind === "video") return "video";
+  return "";
+}
+
+export function folderForKind(kind) {
+  if (kind === "photo") return "images";
+  if (kind === "audio") return "audio";
+  if (kind === "video") return "videos";
+  return "";
+}
 
 const AUDIO_MIME_ALIASES = {
   "audio/x-m4a": "audio/mp4",
@@ -52,6 +77,12 @@ const PHOTO_MIME_ALIASES = {
   "image/pjpeg": "image/jpeg"
 };
 
+const VIDEO_MIME_ALIASES = {
+  "video/x-m4v": "video/mp4",
+  "video/mov": "video/quicktime",
+  "video/x-quicktime": "video/quicktime"
+};
+
 const MIME_EXT = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -62,7 +93,17 @@ const MIME_EXT = {
   "audio/ogg": "ogg",
   "audio/webm": "webm",
   "audio/aac": "aac",
-  "audio/flac": "flac"
+  "audio/flac": "flac",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "video/quicktime": "mov",
+  "video/ogg": "ogv"
+};
+
+const ALLOWED_CLOUDINARY_FORMATS = {
+  photo: new Set(["jpg", "jpeg", "png", "webp"]),
+  audio: new Set(["mp3", "m4a", "mp4", "wav", "ogg", "opus", "webm", "aac", "flac"]),
+  video: new Set(["mp4", "webm", "mov", "ogv", "ogg", "m4v", "qt"])
 };
 
 const EXT_TO_MIME = {
@@ -72,32 +113,74 @@ const EXT_TO_MIME = {
   webp: "image/webp",
   mp3: "audio/mpeg",
   m4a: "audio/mp4",
-  mp4: "audio/mp4",
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  qt: "video/quicktime",
+  ogv: "video/ogg",
   wav: "audio/wav",
   ogg: "audio/ogg",
   opus: "audio/ogg",
-  webm: "audio/webm",
+  webm: "video/webm",
   aac: "audio/aac",
   flac: "audio/flac"
 };
 
 export function normalizeContentType(kind, rawType, fileName = "") {
   const clean = String(rawType || "").split(";")[0].trim().toLowerCase();
+  const ext = String(fileName || "").split(".").pop()?.toLowerCase() || "";
   if (kind === "audio") {
     if (AUDIO_MIME_ALIASES[clean]) return AUDIO_MIME_ALIASES[clean];
     if (TYPES.audio.includes(clean)) return clean;
-    const ext = String(fileName || "").split(".").pop()?.toLowerCase() || "";
+    if (ext === "mp4") return "audio/mp4";
+    if (ext === "webm") return "audio/webm";
     const fromExt = EXT_TO_MIME[ext];
     return fromExt && TYPES.audio.includes(fromExt) ? fromExt : "";
+  }
+  if (kind === "video") {
+    if (VIDEO_MIME_ALIASES[clean]) return VIDEO_MIME_ALIASES[clean];
+    if (TYPES.video.includes(clean)) return clean;
+    const fromExt = EXT_TO_MIME[ext];
+    return fromExt && TYPES.video.includes(fromExt) ? fromExt : "";
   }
   if (kind === "photo") {
     if (PHOTO_MIME_ALIASES[clean]) return PHOTO_MIME_ALIASES[clean];
     if (TYPES.photo.includes(clean)) return clean;
-    const ext = String(fileName || "").split(".").pop()?.toLowerCase() || "";
     const fromExt = EXT_TO_MIME[ext];
     return fromExt && TYPES.photo.includes(fromExt) ? fromExt : "";
   }
   return "";
+}
+
+export function isAllowedFormat(kind, format) {
+  const allowed = ALLOWED_CLOUDINARY_FORMATS[kind];
+  if (!allowed) return false;
+  return allowed.has(String(format || "").trim().toLowerCase());
+}
+
+export function mimeFromFormat(kind, format, fallback = "") {
+  const f = String(format || "").trim().toLowerCase();
+  if (kind === "audio") {
+    if (f === "mp4" || f === "m4a") return "audio/mp4";
+    if (f === "webm") return "audio/webm";
+    if (f === "ogg" || f === "opus") return "audio/ogg";
+    if (f === "mp3") return "audio/mpeg";
+    if (f === "wav") return "audio/wav";
+    if (f === "aac") return "audio/aac";
+    if (f === "flac") return "audio/flac";
+  }
+  if (kind === "video") {
+    if (f === "mp4" || f === "m4v") return "video/mp4";
+    if (f === "webm") return "video/webm";
+    if (f === "mov" || f === "qt") return "video/quicktime";
+    if (f === "ogv" || f === "ogg") return "video/ogg";
+  }
+  if (kind === "photo") {
+    if (f === "jpg" || f === "jpeg") return "image/jpeg";
+    if (f === "png") return "image/png";
+    if (f === "webp") return "image/webp";
+  }
+  return fallback || EXT_TO_MIME[f] || "";
 }
 
 export function sanitizeFileName(rawName, fallback = "file") {
@@ -124,45 +207,47 @@ export function extForMime(mimeType, fallback = "bin") {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// Clear invitation-scoped storage prefix with UUID to guarantee zero overwrites while allowing idempotent retries.
-export function makeMediaKey(experienceId, kind, fileName, mimeType, clientUploadId = "") {
-  const folder = kind === "photo" ? "images" : "audio";
-  const slug = safeSlug(fileName, kind === "photo" ? "image" : "audio");
-  const ext = extForMime(mimeType, kind === "photo" ? "jpg" : "bin");
+// Invitation-scoped unique Cloudinary public_id (no extension) inside lovecraft/ folder.
+// Deterministic when clientUploadId is a valid UUID so retries never create duplicates.
+export function makePublicId(experienceId, kind, fileName, clientUploadId = "") {
+  const folder = folderForKind(kind) || "misc";
+  const slug = safeSlug(fileName, kind === "photo" ? "image" : kind);
   const idPart = UUID_RE.test(String(clientUploadId || "")) ? String(clientUploadId).toLowerCase() : randomUUID();
-  return `invitations/${experienceId}/${folder}/${idPart}-${slug}.${ext}`;
+  return `lovecraft/invitations/${experienceId}/${folder}/${idPart}-${slug}`;
 }
 
-// Supports both newly stored `objectKey` and legacy `path` records in Firestore.
-export const keyOf = (item) => item?.objectKey || item?.path || "";
+export function makeRecipientPublicId(experienceId, invitationId, memoryId = randomUUID()) {
+  return `lovecraft/invitations/${experienceId}/recipients/${invitationId}/memory-${memoryId}`;
+}
 
-// Accepts new invitations/{experienceId}/(images|audio)/<uuid>-... keys
-// and legacy creators/{uid}/{experienceId}/(photo|audio)-<uuid> keys.
-export function isValidExperienceKey(key, uid, experienceId, kind) {
-  if (typeof key !== "string" || !key || key.includes("..") || key.startsWith("/") || /[\u0000-\u001f\u007f\\]/.test(key)) {
+// Unified identifier helper across Cloudinary (`publicId`) and legacy B2 (`objectKey` / `path`) records.
+export const keyOf = (item) => item?.publicId || item?.objectKey || item?.path || "";
+
+export const isCloudinaryAsset = (item) => Boolean(item?.publicId && (item?.storageProvider === "cloudinary" || !item?.objectKey));
+
+// Strict confinement check preventing cross-invitation access or path traversal.
+export function isValidExperiencePublicId(publicId, experienceId, kind) {
+  if (
+    typeof publicId !== "string" ||
+    !publicId ||
+    publicId.includes("..") ||
+    publicId.startsWith("/") ||
+    /[\u0000-\u001f\u007f\\]/.test(publicId)
+  ) {
     return false;
   }
-  const newImgPrefix = `invitations/${experienceId}/images/`;
-  const newAudPrefix = `invitations/${experienceId}/audio/`;
-  const filePattern = /^[0-9a-f-]{36}-[a-z0-9_-]{1,48}\.[a-z0-9]{2,5}$/;
-  if (key.startsWith(newImgPrefix)) {
-    if (kind && kind !== "photo") return false;
-    return filePattern.test(key.slice(newImgPrefix.length));
-  }
-  if (key.startsWith(newAudPrefix)) {
-    if (kind && kind !== "audio") return false;
-    return filePattern.test(key.slice(newAudPrefix.length));
-  }
-  const legacyPrefix = `creators/${uid}/${experienceId}/`;
-  if (key.startsWith(legacyPrefix)) {
-    const rest = key.slice(legacyPrefix.length);
-    if (kind) return new RegExp(`^${kind}-[0-9a-f-]{36}$`).test(rest);
-    return /^(audio|photo)-[0-9a-f-]{36}$/.test(rest);
+  const filePattern = /^[0-9a-f-]{36}-[a-z0-9_-]{1,48}$/;
+  const folders = kind ? [folderForKind(kind)].filter(Boolean) : ["images", "audio", "videos"];
+  for (const folder of folders) {
+    const prefix = `lovecraft/invitations/${experienceId}/${folder}/`;
+    if (publicId.startsWith(prefix)) {
+      return filePattern.test(publicId.slice(prefix.length));
+    }
   }
   return false;
 }
 
-// Identifies a file by its contents, never by its name or the browser's claim.
+// Identifies a file by its contents for server-side fallback uploads.
 export function sniff(kind, b) {
   if (!b || b.length < 4) return null;
   const at = (i, s) => b.length >= i + s.length && b.subarray(i, i + s.length).toString("latin1") === s;
@@ -173,10 +258,16 @@ export function sniff(kind, b) {
     if (b.length >= 12 && at(0, "RIFF") && at(8, "WAVE")) return "audio/wav";
     if (b.length >= 8 && at(4, "ftyp")) return "audio/mp4";
     if (at(0, "ID3")) return "audio/mpeg";
-    // ADTS AAC frame sync: 12-bit syncword 0xFFF, layer bits (bits 2-1 of byte 1) == 00
     if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return "audio/aac";
-    // MPEG-1/2/2.5 audio frame sync: 11-bit syncword 0xFFE, layer bits != 00
     if (b[0] === 0xff && (b[1] & 0xe0) === 0xe0 && (b[1] & 0x06) !== 0) return "audio/mpeg";
+  } else if (kind === "video") {
+    if (b.subarray(0, 4).toString("hex") === "1a45dfa3") return "video/webm";
+    if (at(0, "OggS")) return "video/ogg";
+    if (b.length >= 12 && at(4, "ftyp")) {
+      const brand = b.subarray(8, 12).toString("latin1").toLowerCase();
+      if (brand === "qt  ") return "video/quicktime";
+      return "video/mp4";
+    }
   } else {
     if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
     if (b.length >= 8 && b.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
@@ -185,7 +276,7 @@ export function sniff(kind, b) {
   return null;
 }
 
-// MP3 tags can carry a name or location, so they are removed.
+// MP3 tags can carry a name or location, so they are removed on server-side uploads.
 export function stripMp3Tags(b) {
   let start = 0, end = b.length;
   if (b.length >= 10 && b.subarray(0, 3).toString() === "ID3") {
@@ -197,11 +288,10 @@ export function stripMp3Tags(b) {
   return start < end ? b.subarray(start, end) : b;
 }
 
-// Inspects real container headers/chunks for EXIF metadata rather than matching arbitrary compressed bytes.
+// Inspects real container headers/chunks for EXIF metadata.
 export function hasExif(b) {
   const buf = Buffer.isBuffer(b) ? b : Buffer.from(b);
   if (buf.length < 12) return false;
-  // JPEG: walk marker segments before Start of Scan (0xFFDA) looking for APP1 Exif header
   if (buf[0] === 0xff && buf[1] === 0xd8) {
     let i = 2;
     while (i + 3 < buf.length && buf[i] === 0xff) {
@@ -217,7 +307,6 @@ export function hasExif(b) {
     }
     return false;
   }
-  // PNG: walk chunks looking for eXIf
   if (buf.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") {
     let i = 8;
     while (i + 8 <= buf.length) {
@@ -229,7 +318,6 @@ export function hasExif(b) {
     }
     return false;
   }
-  // WebP: walk RIFF chunks looking for EXIF
   if (buf.subarray(0, 4).toString("latin1") === "RIFF" && buf.subarray(8, 12).toString("latin1") === "WEBP") {
     let i = 12;
     while (i + 8 <= buf.length) {
@@ -245,13 +333,46 @@ export function hasExif(b) {
 
 export const defaultPeaks = () => Array.from({ length: 48 }, (_, i) => Number((0.28 + Math.abs(Math.sin(i * 0.45)) * 0.48).toFixed(2)));
 
-export const signedUpload = (key, contentType) => presignPut({ key, contentType, expiresIn: 600 });
-export const signedRead = (key, responseContentType) => presignGet({ key, expiresIn: 600, responseContentType });
-export const head = (key) => headObject(key);
-export const download = (key, maxBytes) => getObjectBytes(key, maxBytes);
-export const saveClean = (key, bytes, contentType) => putObjectBytes({ key, bytes, contentType, cacheControl: "private, no-store" });
-export const remove = (key) => deleteObject(key).catch(() => {});
-export const removeAll = (prefix) => deletePrefix(prefix);
+// Cloudinary operations exported with clean domain names.
+export const signedUploadParams = ({ publicId, resourceType }) =>
+  createSignedUpload({ publicId, resourceType, expiresIn: 3600 });
+
+export const uploadCleanBuffer = ({ bytes, publicId, resourceType, contentType }) =>
+  uploadBuffer({ bytes, publicId, resourceType, contentType });
+
+export const lookupAsset = (publicId, resourceType) => getAsset(publicId, resourceType);
+
+export const signedAssetUrl = (item, expiresIn = 600) => {
+  if (!isCloudinaryAsset(item)) return null;
+  const resourceType = item.resourceType || (item.mediaCategory === "image" || item.fileType === "image" ? "image" : "video");
+  return signedDeliveryUrl({
+    publicId: item.publicId,
+    resourceType,
+    format: item.format || undefined,
+    version: item.version || undefined,
+    expiresIn
+  });
+};
+
+export const signedAssetDownloadUrl = (item, { expiresIn = 600, attachment = false } = {}) => {
+  if (!isCloudinaryAsset(item)) return null;
+  const resourceType = item.resourceType || (item.mediaCategory === "image" || item.fileType === "image" ? "image" : "video");
+  return signedDownloadUrl({
+    publicId: item.publicId,
+    resourceType,
+    format: item.format || undefined,
+    expiresIn,
+    attachment
+  });
+};
+
+export const removeAsset = async (item) => {
+  if (!isCloudinaryAsset(item)) return;
+  const resourceType = item.resourceType || (item.mediaCategory === "image" || item.fileType === "image" ? "image" : "video");
+  await destroyAsset(item.publicId, resourceType).catch(() => {});
+};
+
+export const removeAll = (prefix) => destroyPrefix(prefix);
 export const experienceRef = (id) => db().collection("experiences").doc(id);
 
 export const sortedPhotos = (photos = []) =>
@@ -262,23 +383,24 @@ export const sortedPhotos = (photos = []) =>
     return (a.at ?? 0) - (b.at ?? 0) || ao - bo;
   });
 
-export const sortedAudio = (items = []) =>
+export const sortedByOrder = (items = []) =>
   [...items].sort((a, b) => {
     const ao = typeof a.order === "number" ? a.order : Number.MAX_SAFE_INTEGER;
     const bo = typeof b.order === "number" ? b.order : Number.MAX_SAFE_INTEGER;
     return ao - bo || (a.uploadedAt ?? 0) - (b.uploadedAt ?? 0);
   });
 
-// Returns the unified list of audio tracks, migrating legacy single `media.audio` seamlessly.
+// Returns unified audio list, migrating legacy single `media.audio` seamlessly.
 export function normalizeAudioFiles(media = {}) {
   const list = Array.isArray(media?.audioFiles) ? media.audioFiles.filter((a) => keyOf(a)) : [];
   if (list.length > 0) {
-    return sortedAudio(list).map((a, idx) => ({
+    return sortedByOrder(list).map((a, idx) => ({
       ...a,
       id: a.id || `legacy-audio-${idx}`,
       order: typeof a.order === "number" ? a.order : idx,
       fileName: a.fileName || `Audio ${idx + 1}`,
       fileType: "audio",
+      mediaCategory: "audio",
       contentType: a.contentType || a.mimeType || "audio/mpeg",
       mimeType: a.mimeType || a.contentType || "audio/mpeg",
       peaks: Array.isArray(a.peaks) && a.peaks.length === 48 ? a.peaks : defaultPeaks(),
@@ -292,6 +414,7 @@ export function normalizeAudioFiles(media = {}) {
       order: 0,
       fileName: media.audio.fileName || "Saved voice message",
       fileType: "audio",
+      mediaCategory: "audio",
       contentType: media.audio.contentType || media.audio.mimeType || "audio/mpeg",
       mimeType: media.audio.mimeType || media.audio.contentType || "audio/mpeg",
       peaks: Array.isArray(media.audio.peaks) && media.audio.peaks.length === 48 ? media.audio.peaks : defaultPeaks(),
@@ -301,52 +424,89 @@ export function normalizeAudioFiles(media = {}) {
   return [];
 }
 
-// What a player needs: short-lived B2 links plus timing. No B2 keys, IDs or owner fields on primary player.
-export async function playable(media) {
-  const audioTracks = normalizeAudioFiles(media);
-  const primary = audioTracks[0];
-  if (!primary) return null;
-  const audioKey = keyOf(primary);
-  const ordered = sortedPhotos(media.photos || []);
+export function normalizeVideos(media = {}) {
+  const list = Array.isArray(media?.videos) ? media.videos.filter((v) => keyOf(v)) : [];
+  return sortedByOrder(list).map((v, idx) => ({
+    ...v,
+    id: v.id || `video-${idx}`,
+    order: typeof v.order === "number" ? v.order : idx,
+    fileName: v.fileName || `Video ${idx + 1}`,
+    fileType: "video",
+    mediaCategory: "video",
+    contentType: v.contentType || v.mimeType || "video/mp4",
+    mimeType: v.mimeType || v.contentType || "video/mp4",
+    status: v.status || "uploaded"
+  }));
+}
+
+// What the recipient/preview player needs: signed authenticated Cloudinary URLs only.
+// Never returns Cloudinary API keys, secrets, internal publicIds, or owner UIDs.
+export async function playable(media = {}) {
+  const audioTracks = normalizeAudioFiles(media).filter((a) => isCloudinaryAsset(a));
+  const videoItems = normalizeVideos(media).filter((v) => isCloudinaryAsset(v));
+  const photoItems = sortedPhotos(media.photos || []).filter((p) => isCloudinaryAsset(p));
+  const primary = audioTracks[0] || null;
+
+  if (!primary && videoItems.length === 0 && photoItems.length === 0) return null;
+
   return {
-    duration: primary.duration,
-    mimeType: primary.mimeType || undefined,
-    size: primary.size || undefined,
-    fileName: primary.fileName || undefined,
-    peaks: primary.peaks,
-    url: await signedRead(audioKey, primary.mimeType),
-    audioFiles: await Promise.all(audioTracks.map(async (track, idx) => ({
+    ...(primary && {
+      duration: primary.duration,
+      mimeType: primary.mimeType || undefined,
+      size: primary.size || undefined,
+      fileName: primary.fileName || undefined,
+      peaks: primary.peaks,
+      url: signedAssetUrl(primary)
+    }),
+    hasAudio: Boolean(primary),
+    audioFiles: audioTracks.map((track, idx) => ({
       id: track.id,
       order: idx,
       fileName: track.fileName,
       duration: track.duration,
       mimeType: track.mimeType || undefined,
       size: track.size || undefined,
-      url: await signedRead(keyOf(track), track.mimeType)
-    }))),
-    photos: await Promise.all(ordered.map(async (p, idx) => ({
+      url: signedAssetUrl(track)
+    })),
+    videos: videoItems.map((video, idx) => ({
+      id: video.id,
+      order: idx,
+      fileName: video.fileName,
+      duration: video.duration,
+      mimeType: video.mimeType || undefined,
+      size: video.size || undefined,
+      url: signedAssetUrl(video)
+    })),
+    photos: photoItems.map((p, idx) => ({
       id: p.id,
       order: typeof p.order === "number" ? p.order : idx,
       at: p.at,
       caption: p.caption,
       fileName: p.fileName || undefined,
       mimeType: p.mimeType || undefined,
-      url: await signedRead(keyOf(p), p.mimeType)
-    })))
+      url: signedAssetUrl(p)
+    }))
   };
 }
 
-// Publishing requires objects that still exist in B2 (if any), and times inside the primary recording (if audio exists).
-export async function publishProblem(media) {
+// Publishing requires all Cloudinary assets to exist and be authenticated, and photo times inside audio range.
+export async function publishProblem(media = {}) {
   const audioTracks = normalizeAudioFiles(media);
-  for (const item of [...audioTracks, ...(media?.photos || [])].filter(Boolean)) {
-    const key = keyOf(item);
-    if (!key || !(await head(key)).exists) {
-      return "A media file is missing. Upload it again before publishing.";
+  const videoItems = normalizeVideos(media);
+  const photoItems = media?.photos || [];
+
+  for (const item of [...audioTracks, ...videoItems, ...photoItems].filter(Boolean)) {
+    if (!isCloudinaryAsset(item)) {
+      return "An older media file needs to be re-uploaded to Cloudinary before publishing.";
+    }
+    const resourceType = item.resourceType || (item.fileType === "image" ? "image" : "video");
+    const asset = await lookupAsset(item.publicId, resourceType);
+    if (!asset || asset.type !== "authenticated") {
+      return "A media file is missing or not authenticated. Upload it again before publishing.";
     }
   }
   const primary = audioTracks[0];
-  if (primary && (media?.photos || []).some((p) => p.at < 0 || p.at > primary.duration)) {
+  if (primary && photoItems.some((p) => p.at < 0 || p.at > primary.duration)) {
     return "A photo time is outside the recording.";
   }
   return null;

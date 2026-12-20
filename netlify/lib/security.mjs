@@ -82,7 +82,9 @@ const sanitizeLogText = (value) =>
     .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [REDACTED]")
     .replace(/K00[A-Za-z0-9+/=_-]{16,}/g, "[REDACTED_KEY]")
     .replace(/AIza[A-Za-z0-9_-]{20,}/g, "[REDACTED_KEY]")
-    .replace(/(X-Amz-Signature|X-Amz-Credential|Signature|AWSAccessKeyId)=[^&\s]+/gi, "$1=[REDACTED]")
+    .replace(/cloudinary:\/\/[^\s"']+/gi, "cloudinary://[REDACTED]")
+    .replace(/(X-Amz-Signature|X-Amz-Credential|Signature|AWSAccessKeyId|api_secret|api_key|__cld_token__)=[^&\s"']+/gi, "$1=[REDACTED]")
+    .replace(/s--[A-Za-z0-9_-]{6,}--/g, "s--[REDACTED]--")
     .replace(/-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----/g, "[REDACTED_PEM]")
     .slice(0, 240);
 

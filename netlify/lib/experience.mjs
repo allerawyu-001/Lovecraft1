@@ -84,6 +84,7 @@ export const view = (id, data) => {
     audioCount: Array.isArray(data.media?.audioFiles) && data.media.audioFiles.length > 0
       ? data.media.audioFiles.length
       : (data.media?.audio ? 1 : 0),
+    videoCount: Array.isArray(data.media?.videos) ? data.media.videos.length : 0,
     photoCount: data.media?.photos?.length || 0,
     recipientName: data.recipientName,
     affectionateName: data.affectionateName,

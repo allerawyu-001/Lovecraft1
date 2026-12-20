@@ -1,4 +1,4 @@
-// "My Message": multi-image and multi-audio media studio backed by Backblaze B2 private storage.
+// "My Message": multi-image, multi-audio, and video studio backed by Cloudinary authenticated storage.
 import { createPlayer } from "./message.js";
 import { askConfirm } from "./confirm.js";
 
@@ -40,6 +40,20 @@ const AUDIO_EXT = {
   webm: "audio/webm",
   flac: "audio/flac"
 };
+const VIDEO_ALIASES = {
+  "video/x-m4v": "video/mp4",
+  "video/mov": "video/quicktime",
+  "video/x-quicktime": "video/quicktime"
+};
+const VIDEO_EXT = {
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  webm: "video/webm",
+  mov: "video/quicktime",
+  qt: "video/quicktime",
+  ogv: "video/ogg",
+  ogg: "video/ogg"
+};
 const PHOTO_TYPES = new Set(["image/jpeg", "image/jpg", "image/pjpeg", "image/png", "image/webp"]);
 const DEFAULT_PEAKS = Array.from({ length: 48 }, (_, i) => Number((0.28 + Math.abs(Math.sin(i * 0.45)) * 0.48).toFixed(2)));
 let seqId = 1;
@@ -68,6 +82,10 @@ const shortMime = (mime) => {
     "audio/webm": "WebM",
     "audio/aac": "AAC",
     "audio/flac": "FLAC",
+    "video/mp4": "MP4",
+    "video/webm": "WebM",
+    "video/quicktime": "MOV",
+    "video/ogg": "OGV",
     "image/jpeg": "JPEG",
     "image/png": "PNG",
     "image/webp": "WebP"
@@ -83,6 +101,14 @@ function resolveAudioMime(file) {
   return AUDIO_EXT[ext] || "";
 }
 
+function resolveVideoMime(file) {
+  const raw = (file?.type || "").split(";")[0].trim().toLowerCase();
+  if (VIDEO_ALIASES[raw]) return VIDEO_ALIASES[raw];
+  if (raw.startsWith("video/") && Object.values(VIDEO_EXT).includes(raw)) return raw;
+  const ext = String(file?.name || "").split(".").pop()?.toLowerCase() || "";
+  return VIDEO_EXT[ext] || "";
+}
+
 function resolvePhotoMime(file) {
   const raw = (file?.type || "").split(";")[0].trim().toLowerCase();
   if (PHOTO_TYPES.has(raw)) return raw === "image/jpg" || raw === "image/pjpeg" ? "image/jpeg" : raw;
@@ -93,30 +119,30 @@ function resolvePhotoMime(file) {
   return "";
 }
 
-function probeDurationWithElement(url) {
+function probeDurationWithElement(tagName, url) {
   return new Promise((resolve) => {
-    const audio = new Audio();
-    const timer = setTimeout(() => { cleanup(); resolve(null); }, 4500);
+    const media = document.createElement(tagName);
+    const timer = setTimeout(() => { cleanup(); resolve(null); }, 5000);
     const cleanup = () => {
       clearTimeout(timer);
-      audio.onloadedmetadata = null;
-      audio.onerror = null;
-      audio.removeAttribute("src");
+      media.onloadedmetadata = null;
+      media.onerror = null;
+      media.removeAttribute("src");
     };
-    audio.preload = "metadata";
-    audio.onloadedmetadata = () => {
-      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? Math.round(audio.duration * 10) / 10 : null;
+    media.preload = "metadata";
+    media.onloadedmetadata = () => {
+      const dur = Number.isFinite(media.duration) && media.duration > 0 ? Math.round(media.duration * 10) / 10 : null;
       cleanup();
       resolve(dur);
     };
-    audio.onerror = () => { cleanup(); resolve(null); };
-    audio.src = url;
+    media.onerror = () => { cleanup(); resolve(null); };
+    media.src = url;
   });
 }
 
 // Measures real duration and a 48-bar waveform when decodable, falling back gracefully on mobile formats.
 async function measureAudio(blob, url) {
-  const fallbackDur = await probeDurationWithElement(url);
+  const fallbackDur = await probeDurationWithElement("audio", url);
   if (blob.size <= 12 * 1024 * 1024 && typeof AudioContext !== "undefined") {
     let context;
     try {
@@ -172,7 +198,7 @@ const renderToBlob = (image, maxDim, type, quality) => new Promise((done) => {
   canvas.toBlob(done, type, quality);
 });
 
-// Redraws through a canvas to strip EXIF metadata, preserve orientation, and fit within B2 photo limits.
+// Redraws through a canvas to strip EXIF metadata, preserve orientation, and fit within photo limits.
 async function cleanPhoto(picked, maxBytes) {
   const rawType = resolvePhotoMime(picked);
   if (!rawType) throw new Error("Use a JPEG, JPG, PNG or WebP image.");
@@ -206,33 +232,45 @@ function blobToBase64(blob) {
   });
 }
 
-// XMLHttpRequest reports real upload progress straight to Backblaze B2 presigned PUT URLs.
-const put = (url, headers, blob, progress) => new Promise((done, failed) => {
+// Direct signed browser upload to Cloudinary via multipart/form-data POST with live progress.
+const uploadToCloudinary = (signed, blob, fileName, progress) => new Promise((done, failed) => {
+  const form = new FormData();
+  form.append("file", blob, fileName || "media");
+  form.append("api_key", signed.apiKey);
+  form.append("timestamp", String(signed.timestamp));
+  form.append("signature", signed.signature);
+  form.append("upload_preset", signed.uploadPreset);
+  form.append("public_id", signed.publicId);
+  form.append("type", signed.deliveryType || "authenticated");
+
   const xhr = new XMLHttpRequest();
-  xhr.open("PUT", url);
-  for (const [name, value] of Object.entries(headers || {})) xhr.setRequestHeader(name, value);
+  xhr.open("POST", signed.uploadUrl);
   xhr.upload.onprogress = (e) => {
     if (e.lengthComputable) progress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
   };
   xhr.onload = () => {
-    if (xhr.status >= 200 && xhr.status < 300) return done();
-    const err = new Error(`Storage upload failed (HTTP ${xhr.status}).`);
+    let payload = {};
+    try { payload = JSON.parse(xhr.responseText || "{}"); } catch {}
+    if (xhr.status >= 200 && xhr.status < 300) return done(payload);
+    const cloudMsg = String(payload?.error?.message || "");
+    const err = new Error(cloudMsg || `Cloudinary upload failed (HTTP ${xhr.status}).`);
     err.status = xhr.status;
-    err.isCorsOrNetwork = xhr.status === 403 || xhr.status === 0;
+    err.isAlreadyExists = /already exists|overwrite/i.test(cloudMsg);
+    err.isCorsOrNetwork = xhr.status === 0;
     failed(err);
   };
   xhr.onerror = () => {
-    const err = new Error("Direct upload to Backblaze B2 was blocked (likely CORS: PUT / Content-Type not allowed on your Backblaze B2 bucket).");
+    const err = new Error("Network interruption while uploading to Cloudinary. Check your internet connection.");
     err.isCorsOrNetwork = true;
     failed(err);
   };
   xhr.onabort = () => failed(new Error("Upload interrupted."));
-  xhr.send(blob);
+  xhr.send(form);
 });
 
 const statusLabel = (item) => {
   if (item.state === "uploading") return item.statusText || `Uploading… ${item.progress}%`;
-  if (item.state === "verifying") return item.statusText || "Saving to B2…";
+  if (item.state === "verifying") return item.statusText || "Saving to Cloudinary…";
   if (item.state === "done") return "Uploaded successfully";
   if (item.state === "error") return "Upload failed — Retry available";
   return "Ready to upload";
@@ -255,8 +293,9 @@ const formatUploadError = (error) => {
 export function createStudio(root, api, onChange) {
   let id = null, info = null, player = null, recorder = null, stream = null, timer = 0;
   let edited = false, uploadingQueue = false, generation = 0;
-  let photoQueue = []; // { localId, file, fileName, size, url, state, progress, error, replaceId }
-  let audioQueue = []; // { localId, blob, fileName, contentType, size, url, duration, peaks, state, progress, error }
+  let photoQueue = []; // { localId, clientUploadId, file, fileName, size, url, state, progress, error, replaceId }
+  let audioQueue = []; // { localId, clientUploadId, blob, fileName, contentType, size, url, duration, peaks, state, progress, error }
+  let videoQueue = []; // { localId, clientUploadId, file, fileName, contentType, size, url, duration, state, progress, error }
 
   const statusEl = el("p", { id: "studioStatus", role: "status" });
   const say = (text = "") => { statusEl.textContent = text; };
@@ -282,6 +321,7 @@ export function createStudio(root, api, onChange) {
     onChange(id, {
       hasAudio: Boolean(info.audio || (info.audioList && info.audioList.length > 0)),
       audioCount: info.audioList ? info.audioList.length : (info.audio ? 1 : 0),
+      videoCount: info.videoList ? info.videoList.length : 0,
       photoCount: info.photoList ? info.photoList.length : (info.photos || 0)
     });
   }
@@ -365,6 +405,87 @@ export function createStudio(root, api, onChange) {
       skipped > 0
         ? `Added ${accepted.length} audio file(s). ${skipped} skipped (max ${maxFiles} per invitation). Review and click Upload.`
         : `Added ${accepted.length} audio file(s). Preview below, then click Upload.`
+    );
+    render();
+  }
+
+  async function queueVideoFiles(files) {
+    if (!info) return;
+    const maxVideos = info.limits.videos || 4;
+    const maxBytes = info.limits.videoBytes || 50 * 1024 * 1024;
+    const maxSec = info.limits.videoSeconds || 300;
+    const activeQueued = videoQueue.filter((item) => item.state !== "done").length;
+    const remaining = maxVideos - info.videoList.length - activeQueued;
+    if (remaining <= 0) {
+      return say(`You can add up to ${maxVideos} videos for this invitation.`);
+    }
+    const accepted = files.slice(0, remaining);
+    const skipped = files.length - accepted.length;
+
+    for (const file of accepted) {
+      const contentType = resolveVideoMime(file);
+      const localId = `vid-${seqId++}`;
+      if (!contentType) {
+        videoQueue.push({
+          localId,
+          file,
+          fileName: file.name || "video",
+          contentType: "",
+          size: file.size || 0,
+          url: null,
+          duration: null,
+          state: "error",
+          progress: 0,
+          error: "Unsupported video format. Use MP4, WebM, MOV, or OGG."
+        });
+        continue;
+      }
+      if (file.size > maxBytes) {
+        videoQueue.push({
+          localId,
+          file,
+          fileName: file.name || "video",
+          contentType,
+          size: file.size,
+          url: null,
+          duration: null,
+          state: "error",
+          progress: 0,
+          error: `Video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`
+        });
+        continue;
+      }
+      const url = URL.createObjectURL(file);
+      const item = {
+        localId,
+        clientUploadId: newUploadId(),
+        file,
+        fileName: file.name || `video-${Date.now()}.mp4`,
+        contentType,
+        size: file.size,
+        url,
+        duration: null,
+        state: "ready",
+        progress: 0,
+        statusText: "",
+        error: ""
+      };
+      videoQueue.push(item);
+      render();
+      probeDurationWithElement("video", url).then((dur) => {
+        if (!videoQueue.includes(item)) return;
+        item.duration = dur;
+        if (dur && dur > maxSec + 1) {
+          item.state = "error";
+          item.error = `Video exceeds ${Math.round(maxSec / 60)} minutes.`;
+        }
+        render();
+      }).catch(() => {});
+    }
+    say(
+      skipped > 0
+        ? `Added ${accepted.length} video(s). ${skipped} skipped (max ${maxVideos} per invitation). Review and click Upload.`
+        : `Added ${accepted.length} video(s). Preview below, then click Upload.`
     );
     render();
   }
@@ -517,11 +638,12 @@ export function createStudio(root, api, onChange) {
     }
   }
 
-  // Upload via presigned B2 PUT first; if browser CORS blocks PUT and file <= 4 MB, fall back cleanly to server-side B2 upload.
-  async function uploadWithFallback(kind, blob, meta, onProgress) {
+  // Signed direct upload to Cloudinary -> server verification (finalize).
+  // Falls back to authenticated server proxy (uploadDirect) only on network interruption for files <= 4 MB.
+  async function uploadWithCloudinary(kind, blob, meta, onProgress) {
     const contentType = meta.contentType || (blob.type || "").split(";")[0].toLowerCase();
-    onProgress("uploading", 10, "Preparing upload…");
-    const { url, key, path, headers } = await call("uploadUrl", {
+    onProgress("uploading", 10, "Preparing secure upload…");
+    const signed = await call("uploadSignature", {
       kind,
       contentType,
       size: blob.size,
@@ -529,21 +651,30 @@ export function createStudio(root, api, onChange) {
       clientUploadId: meta.clientUploadId || undefined,
       replaceId: meta.replaceId || undefined
     });
-    const objectKey = key || path;
-    onProgress("uploading", 15, "Uploading to storage…");
+    const publicId = signed.publicId;
+    onProgress("uploading", 15, "Uploading to Cloudinary…");
 
     let directError = null;
+    let shouldFinalize = false;
     try {
-      await put(url, headers, blob, (pct) => {
+      await uploadToCloudinary(signed, blob, meta.fileName, (pct) => {
         const mapped = Math.min(90, Math.max(15, Math.round(15 + pct * 0.75)));
         onProgress("uploading", mapped, `Uploading… ${pct}%`);
       });
+      shouldFinalize = true;
+    } catch (err) {
+      directError = err;
+      // With Overwrite disabled, a retry may hit "already exists" if the first upload reached Cloudinary.
+      if (err?.isAlreadyExists) shouldFinalize = true;
+    }
+
+    if (shouldFinalize) {
       onProgress("verifying", 92, "Verifying & saving…");
       const saved = await call("finalize", {
         kind,
-        key: objectKey,
-        path: objectKey,
+        publicId,
         fileName: meta.fileName,
+        contentType,
         clientUploadId: meta.clientUploadId || undefined,
         replaceId: meta.replaceId || undefined,
         duration: meta.duration ?? undefined,
@@ -551,9 +682,6 @@ export function createStudio(root, api, onChange) {
       });
       onProgress("done", 100, "Uploaded successfully");
       return saved;
-    } catch (err) {
-      directError = err;
-      call("abortUpload", { key: objectKey }).catch(() => {});
     }
 
     const maxDirect = info?.limits?.directUploadBytes || 4 * 1024 * 1024;
@@ -574,11 +702,7 @@ export function createStudio(root, api, onChange) {
       return saved;
     }
 
-    if (directError?.isCorsOrNetwork && blob.size > maxDirect) {
-      throw new Error(
-        `Direct upload to Backblaze B2 was blocked (CORS/PUT denied). Update your Backblaze B2 bucket CORS rules to allow PUT and Content-Type, or upload a file under ${Math.round(maxDirect / (1024 * 1024))} MB.`
-      );
-    }
+    call("abortUpload", { kind, publicId }).catch(() => {});
     throw directError || new Error("Upload failed.");
   }
 
@@ -594,7 +718,7 @@ export function createStudio(root, api, onChange) {
       const cleaned = await cleanPhoto(item.file, info.limits.photoBytes);
       if (mine !== generation) return false;
       const contentType = cleaned.type || resolvePhotoMime(item.file) || "image/jpeg";
-      await uploadWithFallback(
+      await uploadWithCloudinary(
         "photo",
         cleaned,
         { fileName: item.fileName, contentType, replaceId: item.replaceId, clientUploadId: item.clientUploadId },
@@ -642,7 +766,7 @@ export function createStudio(root, api, onChange) {
       if (item.duration && item.duration > info.limits.seconds + 1) {
         throw new Error(`Audio exceeds ${Math.round(info.limits.seconds / 60)} minutes.`);
       }
-      await uploadWithFallback(
+      await uploadWithCloudinary(
         "audio",
         item.blob,
         {
@@ -651,6 +775,59 @@ export function createStudio(root, api, onChange) {
           clientUploadId: item.clientUploadId,
           duration: item.duration,
           peaks: item.peaks
+        },
+        (st, pct, text) => {
+          if (mine !== generation) return;
+          item.state = st;
+          item.progress = pct;
+          item.statusText = text || "";
+          renderQueueItemProgress(item.localId, st, pct, text);
+        }
+      );
+      if (mine !== generation) return false;
+      item.state = "done";
+      item.progress = 100;
+      item.statusText = "Uploaded successfully";
+      item.error = "";
+      return true;
+    } catch (error) {
+      if (mine !== generation) return false;
+      item.state = "error";
+      item.progress = 0;
+      item.statusText = "";
+      item.error = formatUploadError(error);
+      render();
+      return false;
+    }
+  }
+
+  async function uploadOneVideo(item) {
+    if (!item || item.state === "uploading" || item.state === "verifying" || item.state === "done") return false;
+    const mine = generation;
+    const maxBytes = info.limits.videoBytes || 50 * 1024 * 1024;
+    const maxSec = info.limits.videoSeconds || 300;
+    item.state = "uploading";
+    item.progress = 5;
+    item.statusText = "Preparing video…";
+    item.error = "";
+    render();
+    try {
+      if (!item.contentType) throw new Error("Unsupported video format.");
+      if (item.size > maxBytes) throw new Error(`Video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+      if (!item.duration && item.url) {
+        item.duration = await probeDurationWithElement("video", item.url);
+      }
+      if (item.duration && item.duration > maxSec + 1) {
+        throw new Error(`Video exceeds ${Math.round(maxSec / 60)} minutes.`);
+      }
+      await uploadWithCloudinary(
+        "video",
+        item.file,
+        {
+          fileName: item.fileName,
+          contentType: item.contentType,
+          clientUploadId: item.clientUploadId,
+          duration: item.duration
         },
         (st, pct, text) => {
           if (mine !== generation) return;
@@ -688,7 +865,7 @@ export function createStudio(root, api, onChange) {
     }
     if (badge) {
       badge.className = `media-badge is-${st}`;
-      badge.textContent = text || (st === "verifying" ? "Saving to B2…" : st === "done" ? "Uploaded successfully" : `Uploading… ${pct}%`);
+      badge.textContent = text || (st === "verifying" ? "Saving to Cloudinary…" : st === "done" ? "Uploaded successfully" : `Uploading… ${pct}%`);
     }
   }
 
@@ -700,6 +877,7 @@ export function createStudio(root, api, onChange) {
     edited = false;
     info.photoList = (info.photoList || []).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
     info.audioList = info.audioList || [];
+    info.videoList = info.videoList || [];
     render();
     updateSummaryCallback();
   }
@@ -717,14 +895,13 @@ export function createStudio(root, api, onChange) {
         const ok = await uploadOnePhoto(item);
         if (ok) okCount++; else failCount++;
       }
-      // Remove successfully uploaded items from queue, keep failed ones so creator can retry individually
       for (const item of photoQueue.filter((p) => p.state === "done")) revokeItem(item);
       photoQueue = photoQueue.filter((p) => p.state !== "done");
       await refreshQuiet();
       say(
         failCount > 0
           ? `${okCount} picture(s) uploaded. ${failCount} failed — click Retry on the failed item(s).`
-          : `${okCount} picture(s) saved to Backblaze B2.`
+          : `${okCount} picture(s) saved securely.`
       );
     } finally {
       uploadingQueue = false;
@@ -750,7 +927,33 @@ export function createStudio(root, api, onChange) {
       say(
         failCount > 0
           ? `${okCount} audio file(s) uploaded. ${failCount} failed — click Retry on the failed item(s).`
-          : `${okCount} audio file(s) saved to Backblaze B2.`
+          : `${okCount} audio file(s) saved securely.`
+      );
+    } finally {
+      uploadingQueue = false;
+      render();
+    }
+  }
+
+  async function uploadAllVideos() {
+    if (uploadingQueue) return;
+    const targets = videoQueue.filter((v) => v.state === "ready" || (v.state === "error" && v.contentType));
+    if (!targets.length) return;
+    uploadingQueue = true;
+    render();
+    let okCount = 0, failCount = 0;
+    try {
+      for (const item of targets) {
+        const ok = await uploadOneVideo(item);
+        if (ok) okCount++; else failCount++;
+      }
+      for (const item of videoQueue.filter((v) => v.state === "done")) revokeItem(item);
+      videoQueue = videoQueue.filter((v) => v.state !== "done");
+      await refreshQuiet();
+      say(
+        failCount > 0
+          ? `${okCount} video(s) uploaded. ${failCount} failed — click Retry on the failed item(s).`
+          : `${okCount} video(s) saved securely.`
       );
     } finally {
       uploadingQueue = false;
@@ -820,10 +1023,14 @@ export function createStudio(root, api, onChange) {
 
     const maxPhotos = info.limits.photos || 12;
     const maxAudio = info.limits.audioFiles || 6;
+    const maxVideos = info.limits.videos || 4;
+    const maxVideoMb = Math.round((info.limits.videoBytes || 50 * 1024 * 1024) / (1024 * 1024));
     const savedPhotos = info.photoList || [];
     const savedAudio = info.audioList || [];
+    const savedVideos = info.videoList || [];
     const pendingPhotos = photoQueue.filter((p) => p.state !== "done");
     const pendingAudio = audioQueue.filter((a) => a.state !== "done");
+    const pendingVideos = videoQueue.filter((v) => v.state !== "done");
 
     // ─── SECTION A: PICTURES ───
     const picturesSection = el("section", { className: "media-section" });
@@ -907,11 +1114,13 @@ export function createStudio(root, api, onChange) {
       );
       savedPhotos.forEach((photo, i) => {
         const card = el("div", { className: "photo-row media-saved-card" },
-          el("img", { src: photo.url, alt: photo.fileName || `Photo ${i + 1}` }),
+          ...(photo.url
+            ? [el("img", { src: photo.url, alt: photo.fileName || `Photo ${i + 1}` })]
+            : [el("p", { className: "media-error", textContent: "Older storage item — replace to migrate to Cloudinary." })]),
           el("div", { className: "media-saved-meta" },
             el("strong", { className: "media-name", textContent: photo.fileName || `Photo ${i + 1}` }),
             el("span", { className: "media-meta", textContent: [shortMime(photo.contentType || photo.mimeType), formatBytes(photo.size)].filter(Boolean).join(" • ") }),
-            el("span", { className: "media-badge is-done", textContent: "Uploaded successfully" })
+            el("span", { className: `media-badge ${photo.legacyMissing ? "is-error" : "is-done"}`, textContent: photo.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
           ),
           el("label", { textContent: "Caption" },
             el("input", {
@@ -935,7 +1144,7 @@ export function createStudio(root, api, onChange) {
             btn("↓ Later", () => movePhoto(i, 1), "", uploadingQueue || i === savedPhotos.length - 1),
             btn("Remove", async () => {
               if (uploadingQueue) return;
-              if (await askConfirm(`Remove "${photo.fileName || `Photo ${i + 1}`}" from Backblaze B2?`, "Remove")) {
+              if (await askConfirm(`Remove "${photo.fileName || `Photo ${i + 1}`}"?`, "Remove")) {
                 uploadingQueue = true;
                 try {
                   if (edited) await saveTimeline();
@@ -1081,13 +1290,15 @@ export function createStudio(root, api, onChange) {
                 formatBytes(track.size)
               ].filter(Boolean).join(" • ")
             }),
-            el("span", { className: "media-badge is-done", textContent: "Uploaded successfully" })
+            el("span", { className: `media-badge ${track.legacyMissing ? "is-error" : "is-done"}`, textContent: track.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
           ),
-          el("audio", { controls: true, preload: "metadata", src: track.url }),
+          ...(track.url
+            ? [el("audio", { controls: true, preload: "metadata", src: track.url })]
+            : [el("p", { className: "media-error", textContent: "Older storage item — remove and re-upload to migrate to Cloudinary." })]),
           el("div", { className: "row" },
             btn("Remove", async () => {
               if (uploadingQueue) return;
-              if (await askConfirm(`Remove "${track.fileName || `Audio ${idx + 1}`}" from Backblaze B2?`, "Remove")) {
+              if (await askConfirm(`Remove "${track.fileName || `Audio ${idx + 1}`}"?`, "Remove")) {
                 uploadingQueue = true;
                 try {
                   await call("removeAudio", { audioId: track.id });
@@ -1108,12 +1319,137 @@ export function createStudio(root, api, onChange) {
       audioSection.append(savedList);
     }
 
+    // ─── SECTION C: VIDEOS ───
+    const videoSection = el("section", { className: "media-section" });
+    videoSection.append(
+      el("div", { className: "media-section-head" },
+        el("h2", { textContent: `C. Videos (${savedVideos.length} of ${maxVideos})` }),
+        el("p", { className: "media-sub", textContent: `Upload MP4, WebM, MOV, or OGG videos (max ${maxVideoMb} MB each, up to 5 minutes). Videos are stored privately and streamed securely to your recipient.` })
+      )
+    );
+
+    if (savedVideos.length + pendingVideos.length < maxVideos) {
+      videoSection.append(
+        picker(
+          "Choose video files (you can select multiple)",
+          "video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.webm,.mov,.ogv",
+          true,
+          (files) => queueVideoFiles(files),
+          uploadingQueue
+        )
+      );
+    }
+
+    if (pendingVideos.length > 0) {
+      const vQueueBox = el("div", { className: "media-queue" },
+        el("h3", { textContent: `Ready to save (${pendingVideos.length})` })
+      );
+      for (const item of pendingVideos) {
+        const card = el("div", { className: `media-item is-${item.state}` });
+        card.dataset.localId = item.localId;
+        const body = el("div", { className: "media-item-body" },
+          el("strong", { className: "media-name", textContent: item.fileName }),
+          el("span", {
+            className: "media-meta",
+            textContent: [shortMime(item.contentType), formatDuration(item.duration), formatBytes(item.size)].filter(Boolean).join(" • ")
+          }),
+          ...(item.url ? [el("video", { controls: true, preload: "metadata", playsInline: true, src: item.url, className: "media-video-preview" })] : []),
+          el("span", { className: `media-badge is-${item.state}`, textContent: statusLabel(item) }),
+          el("progress", { max: 100, value: item.progress, hidden: item.state === "ready" || item.state === "error" }),
+          ...(item.error ? [el("p", { className: "media-error", textContent: item.error })] : []),
+          el("div", { className: "row" },
+            ...(item.state === "error" && item.contentType
+              ? [btn("Retry", async () => {
+                  if (uploadingQueue) return;
+                  uploadingQueue = true;
+                  const ok = await uploadOneVideo(item);
+                  if (ok) {
+                    revokeItem(item);
+                    videoQueue = videoQueue.filter((v) => v !== item);
+                    await refreshQuiet();
+                    say(`Uploaded "${item.fileName}".`);
+                  }
+                  uploadingQueue = false;
+                  render();
+                }, "gold", uploadingQueue)]
+              : []),
+            btn("Remove", () => {
+              if (item.state === "uploading" || item.state === "verifying") return;
+              revokeItem(item);
+              videoQueue = videoQueue.filter((v) => v !== item);
+              render();
+            }, "", item.state === "uploading" || item.state === "verifying")
+          )
+        );
+        card.append(body);
+        vQueueBox.append(card);
+      }
+      const uploadableVideos = pendingVideos.filter((v) => v.state === "ready" || (v.state === "error" && v.contentType)).length;
+      if (uploadableVideos > 0) {
+        vQueueBox.append(
+          btn(
+            uploadingQueue ? "Uploading videos…" : `Upload ${uploadableVideos} video${uploadableVideos > 1 ? "s" : ""}`,
+            uploadAllVideos,
+            "gold media-primary-btn",
+            uploadingQueue
+          )
+        );
+      }
+      videoSection.append(vQueueBox);
+    }
+
+    if (savedVideos.length > 0) {
+      const savedVList = el("div", { className: "media-saved-list" },
+        el("h3", { textContent: `Saved videos (${savedVideos.length})` })
+      );
+      savedVideos.forEach((video, idx) => {
+        const card = el("div", { className: "media-saved-card" },
+          el("div", { className: "media-saved-meta" },
+            el("strong", { className: "media-name", textContent: `${idx + 1}. ${video.fileName || `Video ${idx + 1}`}` }),
+            el("span", {
+              className: "media-meta",
+              textContent: [
+                shortMime(video.contentType || video.mimeType),
+                video.durationKnown === false ? "" : formatDuration(video.duration),
+                formatBytes(video.size)
+              ].filter(Boolean).join(" • ")
+            }),
+            el("span", { className: `media-badge ${video.legacyMissing ? "is-error" : "is-done"}`, textContent: video.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
+          ),
+          ...(video.url
+            ? [el("video", { controls: true, preload: "metadata", playsInline: true, src: video.url, className: "media-video-preview" })]
+            : [el("p", { className: "media-error", textContent: "Video unavailable — remove and re-upload." })]),
+          el("div", { className: "row" },
+            btn("Remove", async () => {
+              if (uploadingQueue) return;
+              if (await askConfirm(`Remove "${video.fileName || `Video ${idx + 1}`}"?`, "Remove")) {
+                uploadingQueue = true;
+                try {
+                  await call("removeVideo", { videoId: video.id });
+                  await refreshQuiet();
+                  say("Video removed.");
+                } catch (err) {
+                  say(`Not removed. ${err.message}`);
+                } finally {
+                  uploadingQueue = false;
+                  render();
+                }
+              }
+            }, "", uploadingQueue)
+          )
+        );
+        savedVList.append(card);
+      });
+      videoSection.append(savedVList);
+    }
+
     root.replaceChildren(
       el("h1", { textContent: "My Message" }),
       statusEl,
       picturesSection,
       audioSection,
-      ...(savedAudio.length > 0 ? [btn("Preview message & photos", previewMessage)] : []),
+      videoSection,
+      ...((savedAudio.length > 0 || savedVideos.length > 0) ? [btn("Preview message & media", previewMessage)] : []),
       el("div", { id: "previewSlot" })
     );
   }
@@ -1126,6 +1462,7 @@ export function createStudio(root, api, onChange) {
     edited = false;
     info.photoList = (info.photoList || []).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
     info.audioList = info.audioList || [];
+    info.videoList = info.videoList || [];
     render();
     updateSummaryCallback();
   }
@@ -1135,8 +1472,10 @@ export function createStudio(root, api, onChange) {
     stopRecording("");
     for (const item of photoQueue) revokeItem(item);
     for (const item of audioQueue) revokeItem(item);
+    for (const item of videoQueue) revokeItem(item);
     photoQueue = [];
     audioQueue = [];
+    videoQueue = [];
     player?.destroy();
     id = null; info = null; player = null; edited = false; uploadingQueue = false;
     say("");
@@ -1145,7 +1484,7 @@ export function createStudio(root, api, onChange) {
 
   return {
     clear,
-    dirty: () => Boolean(photoQueue.length || audioQueue.length || recorder || edited || uploadingQueue),
+    dirty: () => Boolean(photoQueue.length || audioQueue.length || videoQueue.length || recorder || edited || uploadingQueue),
     pause() { player?.pause(); stopRecording(""); },
     async show(experience, onGoCreate) {
       if (!experience) {
