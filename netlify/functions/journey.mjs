@@ -1,5 +1,11 @@
 import { HttpError, INVALID, handler, db, limitByIp, findInvitation, isUsable, isSessionId } from "../lib/security.mjs";
-import { STAGES } from "../lib/journey.mjs";
+import { STAGES, EXPERIENCE_STAGES } from "../lib/journey.mjs";
+
+const mergeCompleted = (existing = [], items = []) => {
+  const set = new Set(Array.isArray(existing) ? existing.filter((s) => EXPERIENCE_STAGES.includes(s)) : []);
+  for (const item of items) if (EXPERIENCE_STAGES.includes(item)) set.add(item);
+  return EXPERIENCE_STAGES.filter((s) => set.has(s));
+};
 
 // The stored stage is the only journey data kept. No words from the conversation are accepted.
 export default handler(async (body, request, context) => {
@@ -15,12 +21,17 @@ export default handler(async (body, request, context) => {
     // "ready" may arrive just after the lock is released, so it is tied to the approved session instead.
     if (action === "ready") {
       if (data.finalSessionId !== sessionId) throw new HttpError(409, "Not approved.");
-      tx.update(ref, { journeyStage: "ready" });
-      return { approved: true, stage: "ready" };
+      const completedStages = mergeCompleted(data.completedStages, ["welcome", "incoming_call", "conversation"]);
+      const curExpIdx = EXPERIENCE_STAGES.indexOf(data.experienceStage || "welcome");
+      const nextExpStage = curExpIdx < EXPERIENCE_STAGES.indexOf("voice_message") ? "voice_message" : data.experienceStage;
+      tx.update(ref, { journeyStage: "ready", experienceStage: nextExpStage, completedStages });
+      return { approved: true, stage: "ready", experienceStage: nextExpStage, completedStages };
     }
     if (data.leaseId !== sessionId) throw new HttpError(409, "This session is no longer active.");
     if (action === "final") {
-      if (current !== "surprise") return { approved: false, stage: current };
+      if (current !== "surprise" && current !== "personal_memory" && !data.recipientRecording) {
+        return { approved: false, stage: current };
+      }
       tx.update(ref, { finalSessionId: sessionId });
       return { approved: true, stage: current };
     }

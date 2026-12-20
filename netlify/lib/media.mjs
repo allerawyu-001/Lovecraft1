@@ -1,4 +1,6 @@
 // Server-only media rules and Cloudinary authenticated storage access.
+// Supports distinct roles: welcomeAudio, ringtone, personal voice message (audio),
+// musicTracks[], photos[], and videos[].
 import { randomUUID } from "node:crypto";
 import { db } from "./security.mjs";
 import {
@@ -13,10 +15,13 @@ import {
 
 // THE one place to change media limits. The dashboard reads them from the server.
 export const LIMITS = {
-  seconds: 600,             // max 10 min audio
+  seconds: 600,             // max 10 min audio / voice message / music
+  ringtoneSeconds: 90,      // max 90 sec ringtone
   videoSeconds: 300,        // max 5 min video
   audioBytes: 20 * 1024 * 1024,
-  audioFiles: 6,
+  ringtoneBytes: 10 * 1024 * 1024,
+  audioFiles: 6,            // legacy alias kept for backwards compatibility
+  musicTracks: 6,
   photoBytes: 2 * 1024 * 1024,
   photos: 12,
   videoBytes: 50 * 1024 * 1024,
@@ -25,31 +30,58 @@ export const LIMITS = {
   caption: 140
 };
 
+const AUDIO_TYPES = ["audio/webm", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/aac", "audio/flac"];
+
 export const TYPES = {
+  welcomeAudio: AUDIO_TYPES,
+  ringtone: AUDIO_TYPES,
+  audio: AUDIO_TYPES,
+  music: AUDIO_TYPES,
   photo: ["image/jpeg", "image/png", "image/webp"],
-  audio: ["audio/webm", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/aac", "audio/flac"],
   video: ["video/mp4", "video/webm", "video/quicktime", "video/ogg"]
 };
+
+export const isAudioKind = (kind) =>
+  kind === "welcomeAudio" || kind === "ringtone" || kind === "audio" || kind === "music";
 
 // Cloudinary uses "video" resource_type for BOTH video and audio assets.
 export function resourceTypeForKind(kind) {
   if (kind === "photo") return "image";
-  if (kind === "audio" || kind === "video") return "video";
+  if (isAudioKind(kind) || kind === "video") return "video";
   return "";
 }
 
 export function mediaCategoryForKind(kind) {
   if (kind === "photo") return "image";
-  if (kind === "audio") return "audio";
   if (kind === "video") return "video";
+  if (kind === "welcomeAudio") return "welcome_audio";
+  if (kind === "ringtone") return "ringtone";
+  if (kind === "music") return "music";
+  if (kind === "audio") return "voice_message";
   return "";
 }
 
 export function folderForKind(kind) {
   if (kind === "photo") return "images";
-  if (kind === "audio") return "audio";
   if (kind === "video") return "videos";
+  if (kind === "welcomeAudio") return "welcome";
+  if (kind === "ringtone") return "ringtone";
+  if (kind === "music") return "music";
+  if (kind === "audio") return "audio";
   return "";
+}
+
+export function maxBytesForKind(kind) {
+  if (kind === "photo") return LIMITS.photoBytes;
+  if (kind === "video") return LIMITS.videoBytes;
+  if (kind === "ringtone") return LIMITS.ringtoneBytes;
+  return LIMITS.audioBytes;
+}
+
+export function maxSecondsForKind(kind) {
+  if (kind === "video") return LIMITS.videoSeconds;
+  if (kind === "ringtone") return LIMITS.ringtoneSeconds;
+  return LIMITS.seconds;
 }
 
 const AUDIO_MIME_ALIASES = {
@@ -100,9 +132,13 @@ const MIME_EXT = {
   "video/ogg": "ogv"
 };
 
+const AUDIO_FORMATS = new Set(["mp3", "m4a", "mp4", "wav", "ogg", "opus", "webm", "aac", "flac"]);
 const ALLOWED_CLOUDINARY_FORMATS = {
+  welcomeAudio: AUDIO_FORMATS,
+  ringtone: AUDIO_FORMATS,
+  audio: AUDIO_FORMATS,
+  music: AUDIO_FORMATS,
   photo: new Set(["jpg", "jpeg", "png", "webp"]),
-  audio: new Set(["mp3", "m4a", "mp4", "wav", "ogg", "opus", "webm", "aac", "flac"]),
   video: new Set(["mp4", "webm", "mov", "ogv", "ogg", "m4v", "qt"])
 };
 
@@ -129,13 +165,13 @@ const EXT_TO_MIME = {
 export function normalizeContentType(kind, rawType, fileName = "") {
   const clean = String(rawType || "").split(";")[0].trim().toLowerCase();
   const ext = String(fileName || "").split(".").pop()?.toLowerCase() || "";
-  if (kind === "audio") {
+  if (isAudioKind(kind)) {
     if (AUDIO_MIME_ALIASES[clean]) return AUDIO_MIME_ALIASES[clean];
-    if (TYPES.audio.includes(clean)) return clean;
+    if (AUDIO_TYPES.includes(clean)) return clean;
     if (ext === "mp4") return "audio/mp4";
     if (ext === "webm") return "audio/webm";
     const fromExt = EXT_TO_MIME[ext];
-    return fromExt && TYPES.audio.includes(fromExt) ? fromExt : "";
+    return fromExt && AUDIO_TYPES.includes(fromExt) ? fromExt : "";
   }
   if (kind === "video") {
     if (VIDEO_MIME_ALIASES[clean]) return VIDEO_MIME_ALIASES[clean];
@@ -160,7 +196,7 @@ export function isAllowedFormat(kind, format) {
 
 export function mimeFromFormat(kind, format, fallback = "") {
   const f = String(format || "").trim().toLowerCase();
-  if (kind === "audio") {
+  if (isAudioKind(kind)) {
     if (f === "mp4" || f === "m4a") return "audio/mp4";
     if (f === "webm") return "audio/webm";
     if (f === "ogg" || f === "opus") return "audio/ogg";
@@ -208,10 +244,9 @@ export function extForMime(mimeType, fallback = "bin") {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Invitation-scoped unique Cloudinary public_id (no extension) inside lovecraft/ folder.
-// Deterministic when clientUploadId is a valid UUID so retries never create duplicates.
 export function makePublicId(experienceId, kind, fileName, clientUploadId = "") {
   const folder = folderForKind(kind) || "misc";
-  const slug = safeSlug(fileName, kind === "photo" ? "image" : kind);
+  const slug = safeSlug(fileName, kind === "photo" ? "image" : folder);
   const idPart = UUID_RE.test(String(clientUploadId || "")) ? String(clientUploadId).toLowerCase() : randomUUID();
   return `lovecraft/invitations/${experienceId}/${folder}/${idPart}-${slug}`;
 }
@@ -220,10 +255,11 @@ export function makeRecipientPublicId(experienceId, invitationId, memoryId = ran
   return `lovecraft/invitations/${experienceId}/recipients/${invitationId}/memory-${memoryId}`;
 }
 
-// Unified identifier helper across Cloudinary (`publicId`) and legacy B2 (`objectKey` / `path`) records.
 export const keyOf = (item) => item?.publicId || item?.objectKey || item?.path || "";
 
 export const isCloudinaryAsset = (item) => Boolean(item?.publicId && (item?.storageProvider === "cloudinary" || !item?.objectKey));
+
+const ALL_FOLDERS = ["images", "audio", "videos", "welcome", "ringtone", "music"];
 
 // Strict confinement check preventing cross-invitation access or path traversal.
 export function isValidExperiencePublicId(publicId, experienceId, kind) {
@@ -237,7 +273,7 @@ export function isValidExperiencePublicId(publicId, experienceId, kind) {
     return false;
   }
   const filePattern = /^[0-9a-f-]{36}-[a-z0-9_-]{1,48}$/;
-  const folders = kind ? [folderForKind(kind)].filter(Boolean) : ["images", "audio", "videos"];
+  const folders = kind ? [folderForKind(kind)].filter(Boolean) : ALL_FOLDERS;
   for (const folder of folders) {
     const prefix = `lovecraft/invitations/${experienceId}/${folder}/`;
     if (publicId.startsWith(prefix)) {
@@ -251,7 +287,7 @@ export function isValidExperiencePublicId(publicId, experienceId, kind) {
 export function sniff(kind, b) {
   if (!b || b.length < 4) return null;
   const at = (i, s) => b.length >= i + s.length && b.subarray(i, i + s.length).toString("latin1") === s;
-  if (kind === "audio") {
+  if (isAudioKind(kind)) {
     if (b.subarray(0, 4).toString("hex") === "1a45dfa3") return "audio/webm";
     if (at(0, "OggS")) return "audio/ogg";
     if (at(0, "fLaC")) return "audio/flac";
@@ -276,7 +312,6 @@ export function sniff(kind, b) {
   return null;
 }
 
-// MP3 tags can carry a name or location, so they are removed on server-side uploads.
 export function stripMp3Tags(b) {
   let start = 0, end = b.length;
   if (b.length >= 10 && b.subarray(0, 3).toString() === "ID3") {
@@ -288,7 +323,6 @@ export function stripMp3Tags(b) {
   return start < end ? b.subarray(start, end) : b;
 }
 
-// Inspects real container headers/chunks for EXIF metadata.
 export function hasExif(b) {
   const buf = Buffer.isBuffer(b) ? b : Buffer.from(b);
   if (buf.length < 12) return false;
@@ -333,7 +367,6 @@ export function hasExif(b) {
 
 export const defaultPeaks = () => Array.from({ length: 48 }, (_, i) => Number((0.28 + Math.abs(Math.sin(i * 0.45)) * 0.48).toFixed(2)));
 
-// Cloudinary operations exported with clean domain names.
 export const signedUploadParams = ({ publicId, resourceType }) =>
   createSignedUpload({ publicId, resourceType, expiresIn: 3600 });
 
@@ -377,9 +410,11 @@ export const experienceRef = (id) => db().collection("experiences").doc(id);
 
 export const sortedPhotos = (photos = []) =>
   [...photos].sort((a, b) => {
-    const ao = typeof a.order === "number" ? a.order : Number.MAX_SAFE_INTEGER;
-    const bo = typeof b.order === "number" ? b.order : Number.MAX_SAFE_INTEGER;
-    if (ao !== bo && (a.at ?? 0) === (b.at ?? 0)) return ao - bo;
+    const aHas = typeof a.order === "number" && Number.isFinite(a.order);
+    const bHas = typeof b.order === "number" && Number.isFinite(b.order);
+    if (aHas && bHas && a.order !== b.order) return a.order - b.order;
+    const ao = aHas ? a.order : Number.MAX_SAFE_INTEGER;
+    const bo = bHas ? b.order : Number.MAX_SAFE_INTEGER;
     return (a.at ?? 0) - (b.at ?? 0) || ao - bo;
   });
 
@@ -390,38 +425,83 @@ export const sortedByOrder = (items = []) =>
     return ao - bo || (a.uploadedAt ?? 0) - (b.uploadedAt ?? 0);
   });
 
-// Returns unified audio list, migrating legacy single `media.audio` seamlessly.
-export function normalizeAudioFiles(media = {}) {
-  const list = Array.isArray(media?.audioFiles) ? media.audioFiles.filter((a) => keyOf(a)) : [];
-  if (list.length > 0) {
-    return sortedByOrder(list).map((a, idx) => ({
-      ...a,
-      id: a.id || `legacy-audio-${idx}`,
-      order: typeof a.order === "number" ? a.order : idx,
-      fileName: a.fileName || `Audio ${idx + 1}`,
-      fileType: "audio",
-      mediaCategory: "audio",
-      contentType: a.contentType || a.mimeType || "audio/mpeg",
-      mimeType: a.mimeType || a.contentType || "audio/mpeg",
-      peaks: Array.isArray(a.peaks) && a.peaks.length === 48 ? a.peaks : defaultPeaks(),
-      status: a.status || "uploaded"
-    }));
-  }
+export function normalizeVoiceMessage(media = {}) {
   if (media?.audio && keyOf(media.audio)) {
-    return [{
+    return {
       ...media.audio,
       id: media.audio.id || "primary-audio",
-      order: 0,
-      fileName: media.audio.fileName || "Saved voice message",
-      fileType: "audio",
-      mediaCategory: "audio",
+      fileName: media.audio.fileName || "Personal voice message",
+      fileType: "voice_message",
+      mediaCategory: "voice_message",
       contentType: media.audio.contentType || media.audio.mimeType || "audio/mpeg",
       mimeType: media.audio.mimeType || media.audio.contentType || "audio/mpeg",
       peaks: Array.isArray(media.audio.peaks) && media.audio.peaks.length === 48 ? media.audio.peaks : defaultPeaks(),
       status: media.audio.status || "uploaded"
-    }];
+    };
+  }
+  const firstLegacy = Array.isArray(media?.audioFiles) ? media.audioFiles.find((a) => keyOf(a)) : null;
+  if (firstLegacy) {
+    return {
+      ...firstLegacy,
+      id: firstLegacy.id || "primary-audio",
+      fileName: firstLegacy.fileName || "Personal voice message",
+      fileType: "voice_message",
+      mediaCategory: "voice_message",
+      contentType: firstLegacy.contentType || firstLegacy.mimeType || "audio/mpeg",
+      mimeType: firstLegacy.mimeType || firstLegacy.contentType || "audio/mpeg",
+      peaks: Array.isArray(firstLegacy.peaks) && firstLegacy.peaks.length === 48 ? firstLegacy.peaks : defaultPeaks(),
+      status: firstLegacy.status || "uploaded"
+    };
+  }
+  return null;
+}
+
+// Preserves legacy audioFiles[1..] as music tracks if musicTracks[] is empty.
+export function normalizeMusicTracks(media = {}) {
+  const explicit = Array.isArray(media?.musicTracks) ? media.musicTracks.filter((m) => keyOf(m)) : [];
+  if (explicit.length > 0) {
+    return sortedByOrder(explicit).map((m, idx) => ({
+      ...m,
+      id: m.id || `music-${idx}`,
+      order: typeof m.order === "number" ? m.order : idx,
+      fileName: m.fileName || `Track ${idx + 1}`,
+      title: m.title || m.fileName || `Track ${idx + 1}`,
+      fileType: "music",
+      mediaCategory: "music",
+      contentType: m.contentType || m.mimeType || "audio/mpeg",
+      mimeType: m.mimeType || m.contentType || "audio/mpeg",
+      peaks: Array.isArray(m.peaks) && m.peaks.length === 48 ? m.peaks : defaultPeaks(),
+      status: m.status || "uploaded"
+    }));
+  }
+  const legacyList = Array.isArray(media?.audioFiles) ? sortedByOrder(media.audioFiles.filter((a) => keyOf(a))) : [];
+  if (legacyList.length > 1) {
+    return legacyList.slice(1).map((m, idx) => ({
+      ...m,
+      id: m.id || `legacy-music-${idx}`,
+      order: idx,
+      fileName: m.fileName || `Track ${idx + 1}`,
+      title: m.title || m.fileName || `Track ${idx + 1}`,
+      fileType: "music",
+      mediaCategory: "music",
+      contentType: m.contentType || m.mimeType || "audio/mpeg",
+      mimeType: m.mimeType || m.contentType || "audio/mpeg",
+      peaks: Array.isArray(m.peaks) && m.peaks.length === 48 ? m.peaks : defaultPeaks(),
+      status: m.status || "uploaded"
+    }));
   }
   return [];
+}
+
+// Backwards-compatible unified audio list helper (voice message first, then music).
+export function normalizeAudioFiles(media = {}) {
+  const primary = normalizeVoiceMessage(media);
+  const music = normalizeMusicTracks(media);
+  if (primary) {
+    const primaryKey = keyOf(primary);
+    return [primary, ...music.filter((m) => keyOf(m) !== primaryKey)];
+  }
+  return music;
 }
 
 export function normalizeVideos(media = {}) {
@@ -439,35 +519,64 @@ export function normalizeVideos(media = {}) {
   }));
 }
 
+export function mediaFlagsFor(media = {}) {
+  const welcomeAudio = media?.welcomeAudio;
+  const ringtone = media?.ringtone;
+  const voiceMessage = normalizeVoiceMessage(media);
+  const musicTracks = normalizeMusicTracks(media);
+  const photos = sortedPhotos(media?.photos || []);
+  const videos = normalizeVideos(media);
+  return {
+    hasWelcomeAudio: isCloudinaryAsset(welcomeAudio),
+    hasRingtone: isCloudinaryAsset(ringtone),
+    hasVoiceMessage: isCloudinaryAsset(voiceMessage),
+    musicCount: musicTracks.filter((m) => isCloudinaryAsset(m)).length,
+    photoCount: photos.filter((p) => isCloudinaryAsset(p)).length,
+    videoCount: videos.filter((v) => isCloudinaryAsset(v)).length
+  };
+}
+
 // What the recipient/preview player needs: signed authenticated Cloudinary URLs only.
 // Never returns Cloudinary API keys, secrets, internal publicIds, or owner UIDs.
 export async function playable(media = {}) {
-  const audioTracks = normalizeAudioFiles(media).filter((a) => isCloudinaryAsset(a));
+  const voiceRaw = normalizeVoiceMessage(media);
+  const voiceMessage = isCloudinaryAsset(voiceRaw) ? voiceRaw : null;
+  const musicTracks = normalizeMusicTracks(media).filter((m) => isCloudinaryAsset(m));
   const videoItems = normalizeVideos(media).filter((v) => isCloudinaryAsset(v));
   const photoItems = sortedPhotos(media.photos || []).filter((p) => isCloudinaryAsset(p));
-  const primary = audioTracks[0] || null;
 
-  if (!primary && videoItems.length === 0 && photoItems.length === 0) return null;
+  const serializeTrack = (track, idx) => ({
+    id: track.id,
+    order: idx,
+    title: track.title || track.fileName || `Track ${idx + 1}`,
+    fileName: track.fileName,
+    duration: track.duration ?? null,
+    peaks: track.peaks,
+    mimeType: track.mimeType || undefined,
+    size: track.size || undefined,
+    url: signedAssetUrl(track)
+  });
+
+  if (!voiceMessage && musicTracks.length === 0 && videoItems.length === 0 && photoItems.length === 0) {
+    return null;
+  }
 
   return {
-    ...(primary && {
-      duration: primary.duration,
-      mimeType: primary.mimeType || undefined,
-      size: primary.size || undefined,
-      fileName: primary.fileName || undefined,
-      peaks: primary.peaks,
-      url: signedAssetUrl(primary)
+    ...(voiceMessage && {
+      duration: voiceMessage.duration,
+      mimeType: voiceMessage.mimeType || undefined,
+      size: voiceMessage.size || undefined,
+      fileName: voiceMessage.fileName || undefined,
+      peaks: voiceMessage.peaks,
+      url: signedAssetUrl(voiceMessage)
     }),
-    hasAudio: Boolean(primary),
-    audioFiles: audioTracks.map((track, idx) => ({
-      id: track.id,
-      order: idx,
-      fileName: track.fileName,
-      duration: track.duration,
-      mimeType: track.mimeType || undefined,
-      size: track.size || undefined,
-      url: signedAssetUrl(track)
-    })),
+    hasAudio: Boolean(voiceMessage),
+    voiceMessage: voiceMessage ? serializeTrack(voiceMessage, 0) : null,
+    musicTracks: musicTracks.map(serializeTrack),
+    audioFiles: [
+      ...(voiceMessage ? [serializeTrack(voiceMessage, 0)] : []),
+      ...musicTracks.map((m, i) => serializeTrack(m, i + (voiceMessage ? 1 : 0)))
+    ],
     videos: videoItems.map((video, idx) => ({
       id: video.id,
       order: idx,
@@ -489,13 +598,15 @@ export async function playable(media = {}) {
   };
 }
 
-// Publishing requires all Cloudinary assets to exist and be authenticated, and photo times inside audio range.
+// Publishing requires all saved Cloudinary assets to exist and remain authenticated.
 export async function publishProblem(media = {}) {
-  const audioTracks = normalizeAudioFiles(media);
+  const voiceMessage = normalizeVoiceMessage(media);
+  const musicTracks = normalizeMusicTracks(media);
   const videoItems = normalizeVideos(media);
   const photoItems = media?.photos || [];
+  const singles = [media?.welcomeAudio, media?.ringtone, voiceMessage].filter(Boolean);
 
-  for (const item of [...audioTracks, ...videoItems, ...photoItems].filter(Boolean)) {
+  for (const item of [...singles, ...musicTracks, ...videoItems, ...photoItems].filter(Boolean)) {
     if (!isCloudinaryAsset(item)) {
       return "An older media file needs to be re-uploaded to Cloudinary before publishing.";
     }
@@ -505,9 +616,8 @@ export async function publishProblem(media = {}) {
       return "A media file is missing or not authenticated. Upload it again before publishing.";
     }
   }
-  const primary = audioTracks[0];
-  if (primary && photoItems.some((p) => p.at < 0 || p.at > primary.duration)) {
-    return "A photo time is outside the recording.";
+  if (voiceMessage && photoItems.some((p) => p.at < 0 || p.at > voiceMessage.duration)) {
+    return "A photo time is outside the voice message duration.";
   }
   return null;
 }

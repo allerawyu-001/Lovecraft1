@@ -62,7 +62,7 @@ export function createRecipientRecorder({ getStream, onSubmitted, onDeclined }) 
   }
 
   // 1. Consent Prompt Stage
-  function showConsent() {
+  function showConsent(errorNote = "") {
     renderContent(`
       <div style="font-family: inherit; color: var(--plum);">
         <h2 style="margin-top: 0; font-family: 'Playfair Display', Georgia, serif; color: var(--onion); font-size: 1.35rem;">Tunanin Ki na Musamman... ❤️</h2>
@@ -72,6 +72,7 @@ export function createRecipientRecorder({ getStream, onSubmitted, onDeclined }) 
         <p style="font-size: 0.92rem; line-height: 1.5; color: #444; font-style: italic;">
           "Ina so ki ba ni labarinsu a madadin sa, ko da ƙananan abubuwa ne. Ki faɗi abin da yake zuciyarki kawai. Idan kin yarda, zan yi recording na abin da za ki faɗa, sannan in aika masa da muryarki domin shi ma ya ji."
         </p>
+        ${errorNote ? `<p role="alert" style="font-size:0.86rem;color:#9c1f19;background:#fff4f4;border-radius:8px;padding:8px 10px;margin:8px 0;">${errorNote}</p>` : ""}
         <p style="font-size: 0.88rem; font-weight: 600; color: var(--onion); margin: 12px 0 16px;">
           Kina so mu fara recording? (Your voice will be recorded on his behalf and shared with him.)
         </p>
@@ -103,9 +104,8 @@ export function createRecipientRecorder({ getStream, onSubmitted, onDeclined }) 
       if (!stream || !stream.active) {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       }
-    } catch (err) {
-      alert("Microphone access is required to record your memory. Please allow microphone permissions and try again.");
-      showConsent();
+    } catch {
+      showConsent("Microphone access is needed to record your message. Allow microphone permission in your browser, then try again.");
       return;
     }
 
@@ -230,7 +230,7 @@ export function createRecipientRecorder({ getStream, onSubmitted, onDeclined }) 
 
       d.innerHTML = `
         <div style="text-align: center; color: var(--plum); padding: 12px;">
-          <h2 style="margin-top: 0; font-family: 'Playfair Display', Georgia, serif; color: var(--onion);">An karɓa da ky নাশ! ❤️</h2>
+          <h2 style="margin-top: 0; font-family: 'Playfair Display', Georgia, serif; color: var(--onion);">An karɓa da kyau! ❤️</h2>
           <p style="font-size: 0.95rem; line-height: 1.5; color: #333; margin: 12px 0;">
             Na gode da kika raba waɗannan tunanin da ni. Na san akwai abubuwan da suke da muhimmanci a zuciyarki. Zan tabbatar an isar masa da saƙonki.
           </p>

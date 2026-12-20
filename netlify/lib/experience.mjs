@@ -37,7 +37,8 @@ const FIELDS = [
   "playfulness", "codeSwitching", "mystery", "guidance",
   "topicsToAvoid", "personalFacts",
   "voiceName", "voiceLabel",
-  "welcomeVoice", "liveConversationVoice"
+  "welcomeVoice", "liveConversationVoice",
+  "finalMessage"
 ];
 
 export function validate(input) {
@@ -62,7 +63,8 @@ export function validate(input) {
     voiceName: liveConversationVoice.voiceId,
     voiceLabel: liveConversationVoice.voiceName,
     welcomeVoice,
-    liveConversationVoice
+    liveConversationVoice,
+    finalMessage: line(input.finalMessage, "final romantic message", 1200)
   };
 }
 
@@ -80,6 +82,12 @@ export const view = (id, data) => {
     id,
     status: data.status || "draft",
     updatedAt: data.updatedAt || data.createdAt,
+    hasWelcomeAudio: Boolean(data.media?.welcomeAudio?.publicId || data.media?.welcomeAudio?.objectKey),
+    hasRingtone: Boolean(data.media?.ringtone?.publicId || data.media?.ringtone?.objectKey),
+    hasVoiceMessage: Boolean(data.media?.audio?.publicId || data.media?.audio?.objectKey),
+    musicCount: Array.isArray(data.media?.musicTracks) && data.media.musicTracks.length > 0
+      ? data.media.musicTracks.length
+      : (Array.isArray(data.media?.audioFiles) && data.media.audioFiles.length > 1 ? data.media.audioFiles.length - 1 : 0),
     hasAudio: Boolean(data.media?.audio || (Array.isArray(data.media?.audioFiles) && data.media.audioFiles.length > 0)),
     audioCount: Array.isArray(data.media?.audioFiles) && data.media.audioFiles.length > 0
       ? data.media.audioFiles.length
@@ -90,6 +98,7 @@ export const view = (id, data) => {
     affectionateName: data.affectionateName,
     occasion: data.occasion,
     introNote: data.introNote,
+    finalMessage: data.finalMessage || "",
     playfulness: data.playfulness,
     codeSwitching: data.codeSwitching,
     mystery: data.mystery,

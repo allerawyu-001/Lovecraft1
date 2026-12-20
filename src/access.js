@@ -1,12 +1,56 @@
-// Invitation and session-lock calls. The server makes every access decision.
+// Invitation, session-lock, ringtone, welcome, media, and sequential 6-stage progress calls.
+// The server makes every access and stage-order decision.
 const KEY = "lovecraft-session";
 let lease = null;
-export const known = { stage: "connection" }; // copy of the server's journey stage
+let last = null;
 
-export async function getMessage(action) {
-  const response = await post("message", { invitation: getInvitation(), action });
+export const known = {
+  stage: "connection",
+  experienceStage: "welcome",
+  completedStages: [],
+  mediaFlags: {},
+  hasFinalMessage: false,
+  listened: false
+};
+
+export const getInvitation = () => new URLSearchParams(location.hash.slice(1)).get("invite");
+
+const post = (name, body, options = {}) => fetch(`/.netlify/functions/${name}`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+  ...options
+});
+
+export async function getMessage(action, extra = {}) {
+  const response = await post("message", { invitation: getInvitation(), action, ...extra });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(payload.error || "Message unavailable"), { status: response.status });
+  if (payload.experienceStage) known.experienceStage = payload.experienceStage;
+  if (Array.isArray(payload.completedStages)) known.completedStages = payload.completedStages;
+  if (payload.mediaFlags) known.mediaFlags = payload.mediaFlags;
+  if (payload.listened) known.listened = true;
+  return payload;
+}
+
+export async function getRingtone() {
+  try {
+    const response = await post("message", { invitation: getInvitation(), action: "ringtone" });
+    if (!response.ok) return { hasRingtone: false };
+    return await response.json().catch(() => ({ hasRingtone: false }));
+  } catch {
+    return { hasRingtone: false };
+  }
+}
+
+export async function completeStage(stage) {
+  const response = await post("message", { invitation: getInvitation(), action: "completeStage", stage });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw Object.assign(new Error(payload.error || "Could not update progress."), { status: response.status });
+  }
+  if (payload.experienceStage) known.experienceStage = payload.experienceStage;
+  if (Array.isArray(payload.completedStages)) known.completedStages = payload.completedStages;
   return payload;
 }
 
@@ -17,16 +61,6 @@ export async function postJourney(action, extra = {}) {
   if (!response.ok) throw new Error("Journey update failed");
   return response.json();
 }
-let last = null;
-
-export const getInvitation = () => new URLSearchParams(location.hash.slice(1)).get("invite");
-
-const post = (name, body, options = {}) => fetch(`/.netlify/functions/${name}`, {
-  method: "POST",
-  headers: { "Content-Type": "application/json" },
-  body: JSON.stringify(body),
-  ...options
-});
 
 export async function uploadRecipientRecording(audioData, duration, mimeType) {
   const response = await post("recipient-recording", {
@@ -45,11 +79,11 @@ export async function getWelcomeAudio(signal, part = "welcome") {
   const response = await post("welcome-audio", { invitation: getInvitation(), part }, { signal });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw Object.assign(new Error(payload.error || "Welcome voice unavailable"), { status: response.status });
-  if (!payload.audio) throw new Error("Welcome voice returned no audio.");
+  if (!payload.audio && !payload.url) throw new Error("Welcome voice returned no audio.");
   return payload;
 }
 
-// "valid" | "invalid" | "unreachable"
+// "valid" | "invalid" | "unreachable" | "ready"
 export async function checkInvitation() {
   if (!getInvitation()) return "invalid";
   try {
@@ -57,6 +91,11 @@ export async function checkInvitation() {
     if (!response.ok) return response.status === 403 ? "invalid" : "unreachable";
     const data = await response.json().catch(() => ({}));
     known.stage = data.stage || "connection";
+    known.experienceStage = data.experienceStage || (known.stage === "ready" ? "voice_message" : "welcome");
+    known.completedStages = Array.isArray(data.completedStages) ? data.completedStages : [];
+    known.mediaFlags = data.mediaFlags || {};
+    known.hasFinalMessage = Boolean(data.hasFinalMessage);
+    known.listened = Boolean(data.listened);
     if (data.welcomeVoice) known.welcomeVoice = data.welcomeVoice;
     return known.stage === "ready" ? "ready" : "valid";
   } catch { return "unreachable"; }
@@ -66,7 +105,6 @@ export async function getEphemeralToken(signal) {
   endLease();
   const sessionId = crypto.randomUUID();
   let previousSessionId;
-  // Lets this tab take back its own lock after a reload or a lost release.
   try { previousSessionId = sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, sessionId); } catch {}
   lease = { sessionId, invitation: getInvitation(), previousSessionId, timer: null };
   const response = await post("live-token", { invitation: lease.invitation, sessionId, previousSessionId }, { signal });
@@ -86,7 +124,7 @@ export function startHeartbeat(onEnded) {
     try {
       const response = await post("session", { action: "heartbeat", invitation: mine.invitation, sessionId: mine.sessionId });
       if (lease === mine && (response.status === 403 || response.status === 409)) onEnded(response.status);
-    } catch {} // brief network loss: try again at the next beat
+    } catch {}
   }, 30000);
 }
 

@@ -17,22 +17,29 @@
 
     <section class="screen" data-for="unreachable"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">We couldn’t open this yet</h1><p>Check your internet, then try again.</p><button id="reloadBtn" class="gold">Try again</button></section>
 
+    <!-- STAGE 1: WELCOME AUDIO -->
     <section class="screen" data-for="welcome">
       <p class="wordmark" tabindex="-1">LOVECRAFT</p>
       <div class="orb small" aria-hidden="true"><b></b><b></b><b></b><span></span></div>
-      <p class="welcome-words" id="welcomeWords" lang="ha" data-sync="pending" aria-label="Sannu Hauwa'u. Kafin mu fara, ina so ki sani cewa wannan lokacin ba na al'ada bane. Akwai wani abu na musamman da ke jiran ki. Kina shirye?">Sannu Hauwa'u. Kafin mu fara, ina so ki sani cewa wannan lokacin ba na al'ada bane. Akwai wani abu na musamman da ke jiran ki. Kina shirye?</p>
+      <p class="welcome-words" id="welcomeWords" lang="ha" data-sync="pending" aria-label="Wannan ba wata rana ba ce ta yau da kullum, irin ranakun da kika saba yi ba. Wannan lokaci ne na musamman, wanda aka tsara kuma aka tanada domin ke kaɗai, daga wani mutum da yake kula da ke, yake daraja ki, kuma yake ƙaunarki.">Wannan ba wata rana ba ce ta yau da kullum, irin ranakun da kika saba yi ba. Wannan lokaci ne na musamman, wanda aka tsara kuma aka tanada domin ke kaɗai, daga wani mutum da yake kula da ke, yake daraja ki, kuma yake ƙaunarki.</p>
       <p class="announcement-caption" id="announcementCaption" lang="ha" aria-live="polite" hidden></p>
+      <div class="welcome-meter">
+        <progress id="welcomeProgress" max="100" value="0" aria-label="Welcome audio progress"></progress>
+        <span id="welcomeTime">0:00</span>
+      </div>
       <div class="action">
         <button id="listenBtn" class="gold listen-cta" type="button" hidden>Tap to hear your welcome</button>
         <p id="welcomeAutoplayHint" class="welcome-autoplay-hint" hidden>Tap once to turn on sound and hear your welcome.</p>
-        <button id="continueAfterErrorBtn" class="quiet" type="button" hidden>Continue to call</button>
+        <div class="play-row">
+          <button id="replayWelcomeBtn" class="quiet" type="button" hidden>Replay welcome</button>
+          <button id="continueAfterErrorBtn" class="gold" type="button" hidden>Try again</button>
+        </div>
         <p id="welcomeStatus" role="status"></p>
-        <p class="small" id="micNote" hidden>Next, your phone may ask to use the microphone so you can talk.</p>
-        <details class="privacy"><summary>Privacy</summary><p>Your microphone is used only during the conversation. This app does not save your audio or a transcript. Your voice is processed by Google’s Gemini service, which may keep it under Google’s own terms. The app keeps only how far you got, and when the link was used and the message played. The person who set this up may see that the link was opened.</p></details>
+        <details class="privacy"><summary>Privacy</summary><p>Your microphone is used only after you answer the call. The app keeps only how far you got, when the link was used, and your approved voice message if you choose to record one.</p></details>
       </div>
     </section>
 
-    <!-- Real Incoming Phone Call Screen -->
+    <!-- STAGE 2: INCOMING CALL OVERLAY WITH RINGTONE -->
     <div id="incomingCallScreen" class="incoming-call-overlay" hidden>
       <div class="call-card">
         <div class="pulsing-rings">
@@ -42,14 +49,31 @@
         </div>
         <p class="call-status">Incoming Call</p>
         <h2 class="caller-name">LOVECRAFT</h2>
-        <p class="call-sub">A special message is waiting for you.</p>
+        <p class="call-sub">Hauwa'u, a special message is waiting for you.</p>
+        <button type="button" id="unblockRingtoneBtn" class="quiet ringtone-unlock-btn" hidden>Tap to hear ringtone</button>
         <div class="call-actions">
           <button type="button" id="declineCallBtn" class="call-btn decline" aria-label="Decline Call">✕</button>
           <button type="button" id="answerCallBtn" class="call-btn answer" aria-label="Answer Call">📞</button>
         </div>
+        <div class="call-action-labels" aria-hidden="true">
+          <span>Not now</span>
+          <span>Answer</span>
+        </div>
       </div>
     </div>
 
+    <!-- Respectful Decline Screen -->
+    <section class="screen" data-for="declined">
+      <p class="wordmark" tabindex="-1">LOVECRAFT</p>
+      <h1 tabindex="-1">Whenever you’re ready</h1>
+      <p class="welcome-words" style="min-height:auto">Take your time, Hauwa'u. This special moment will stay right here waiting for you.</p>
+      <div class="call-controls">
+        <button id="answerLaterBtn" class="gold" type="button">Answer call when ready</button>
+        <button id="replayFromDeclinedBtn" class="quiet" type="button">Replay welcome</button>
+      </div>
+    </section>
+
+    <!-- STAGE 3: AI VOICE CONVERSATION -->
     <section class="screen" data-for="call">
       <header class="call-header"><p class="wordmark" tabindex="-1">LOVECRAFT</p><p class="sub">A little moment, just for you.</p></header>
       <div class="orb-container">
@@ -67,15 +91,57 @@
           <svg class="icon icon-mic-off" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M19 11h-1.7c0 .74-.16 1.43-.43 2.05l1.23 1.23c.56-.98.9-2.09.9-3.28zm-4.02.17L12.06 8.25 12 5c0-1.66 1.34-3 3-3 1.54 0 2.79 1.16 2.96 2.65l-2.98 6.52zM4.27 3L3 4.27l6.01 6.01V11c0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.66 1.66c-.71.33-1.5.52-2.31.52-2.76 0-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c1.33-.19 2.53-.78 3.53-1.62l3.2 3.2 1.27-1.27L4.27 3z"/></svg>
           <span id="muteBtnLabel">Mute</span>
         </button>
-        <button id="fallbackBtn" class="quiet btn-secondary" type="button" hidden>Go to your message without the conversation</button>
+        <button id="fallbackBtn" class="quiet btn-secondary" type="button" hidden>Continue to his voice message</button>
         <button id="endBtn" class="quiet btn-end" type="button">End Journey</button>
       </div>
     </section>
 
-    <section class="screen" data-for="ready"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">A Message From Someone Special.</h1><p class="small" lang="ha">To, Habibti, yanzu ina ganin lokaci ya yi. Akwai wani saƙo na musamman da aka shirya miki. Ina so ki saurara da kyau. Wannan karon, za ki ji muryarsa da kanki. ❤️</p><div id="player"></div>
-      <div id="after" class="action" hidden><p class="welcome-words">Some moments are made to be remembered. ❤️</p><button id="talkBtn" class="quiet">Talk for a moment</button></div>
-      <details class="privacy"><summary>Privacy</summary><p>Your microphone is used only during the conversation. This app does not save your audio or a transcript. Your voice is processed by Google’s Gemini service, which may keep it under Google’s own terms. The app keeps only how far you got, and when the link was used and the message played. The person who set this up may see that the link was opened.</p></details>
-      <button id="readyEndBtn" class="quiet">End Journey</button></section>
+    <!-- STAGE 4: CREATOR'S PERSONAL VOICE MESSAGE -->
+    <section class="screen stage-screen" data-for="voice_message">
+      <p class="wordmark" tabindex="-1">LOVECRAFT</p>
+      <div class="stage-heading">
+        <p class="stage-step">Step 4 of 6</p>
+        <h1 tabindex="-1">His Voice Message</h1>
+        <p class="small" lang="ha">To, Aunty Ummi, wannan karon za ki ji muryarsa kai tsaye. Ki saurara da kyau. ❤️</p>
+      </div>
+      <div id="voiceMessagePlayer"></div>
+      <div class="stage-footer">
+        <button id="toMusicBtn" class="gold continue-stage-btn" type="button" hidden>Continue to Music →</button>
+        <button id="voiceEndBtn" class="quiet btn-end" type="button">End Journey</button>
+      </div>
+    </section>
+
+    <!-- STAGE 5: MUSIC EXPERIENCE -->
+    <section class="screen stage-screen" data-for="music">
+      <p class="wordmark" tabindex="-1">LOVECRAFT</p>
+      <div class="stage-heading">
+        <p class="stage-step">Step 5 of 6</p>
+        <h1 tabindex="-1">Songs For You</h1>
+        <p class="small">Enjoy the songs chosen for this moment. Your music will keep playing softly when you open your photos.</p>
+      </div>
+      <div id="musicPlayer"></div>
+      <div class="stage-footer">
+        <button id="backToVoiceBtn" class="quiet" type="button">← Back to his voice</button>
+        <button id="musicEndBtn" class="quiet btn-end" type="button">End Journey</button>
+      </div>
+    </section>
+
+    <!-- STAGE 6: PHOTO GALLERY & FINAL ROMANTIC MESSAGE -->
+    <section class="screen stage-screen gallery-screen" data-for="gallery">
+      <p class="wordmark" tabindex="-1">LOVECRAFT</p>
+      <div class="stage-heading">
+        <p class="stage-step">Step 6 of 6</p>
+        <h1 tabindex="-1">Memory Theatre</h1>
+        <p class="small">Take your time with each photograph. Swipe, use Next, or tap a photo to view it larger.</p>
+      </div>
+      <div id="photoGallery"></div>
+      <div id="miniMusicSlot"></div>
+      <div class="stage-footer gallery-actions">
+        <button id="replayVoiceFromGalleryBtn" class="quiet" type="button">Replay voice message</button>
+        <button id="talkBtn" class="quiet" type="button">Talk for a moment</button>
+        <button id="readyEndBtn" class="quiet btn-end" type="button">End Journey</button>
+      </div>
+    </section>
 
     <section class="screen" data-for="end"><p class="wordmark" tabindex="-1">LOVECRAFT</p><h1 tabindex="-1">Until next time</h1><p>Your microphone is off and the call has ended.</p><button id="returnBtn" class="quiet">Come back in</button></section>
   </main>

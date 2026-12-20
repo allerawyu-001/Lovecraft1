@@ -1,7 +1,7 @@
-// Synchronized welcome & announcement audio player.
-// - Reuses a single HTMLAudioElement so one user gesture unlocks both welcome and announcement on Android Chrome.
-// - Prefetches welcome immediately and fetches announcement in parallel as soon as welcome payload arrives.
-// - Reveals words strictly from audio.currentTime using server acoustic phrase-level timing (or weighted duration fallback).
+// Stage 1: Welcome & announcement audio player.
+// Prioritizes creator's uploaded Cloudinary welcome audio (source: "uploaded").
+// Falls back to server TTS (source: "tts") only when no custom welcome audio was uploaded.
+// Never silently skips welcome audio when autoplay is blocked or on error.
 
 export function splitSpeechPhrases(text) {
   const cleaned = String(text || "").trim().replace(/\s+/g, " ");
@@ -37,7 +37,6 @@ function distributeWordsInRange(words, start, end) {
   });
 }
 
-// Build a strictly monotonic word reveal schedule tied to real audio timing.
 export function buildWordSchedule(text, timing = null, fallbackDuration = 0) {
   const allWords = splitWords(text);
   if (!allWords.length) return { duration: 0, method: "empty", words: [] };
@@ -99,6 +98,12 @@ function base64ToBlobUrl(base64, mimeType = "audio/wav") {
   return URL.createObjectURL(new Blob([bytes], { type: mimeType }));
 }
 
+function formatClock(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const t = Math.floor(sec);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+
 function renderWordSpans(el, text) {
   if (!el) return [];
   const words = splitWords(text);
@@ -128,6 +133,9 @@ export function createWelcomePlayer({
   wordsEl,
   statusEl,
   listenBtn,
+  replayBtn,
+  progressEl,
+  timeEl,
   autoplayHintEl,
   announcementEl,
   continueBtn,
@@ -156,12 +164,13 @@ export function createWelcomePlayer({
   let welcomeData = null;
   let announcementData = null;
   let welcomeUrl = null;
+  let welcomeIsBlob = false;
   let announcementUrl = null;
   let welcomeSpans = [];
   let announcementSpans = [];
   let activeSpans = [];
   let activeSchedule = null;
-  let activePart = null; // "welcome" | "announcement"
+  let activePart = null;
   let activeEnded = null;
   let activeError = null;
   let activePlaying = null;
@@ -175,26 +184,29 @@ export function createWelcomePlayer({
       if (hint) autoplayHintEl.textContent = hint;
     }
   };
-  const setContinueUi = (show) => {
-    if (continueBtn) continueBtn.hidden = !show;
+  const setReplayUi = (show) => {
+    if (replayBtn) replayBtn.hidden = !show;
   };
-
-  const cancelRaf = () => {
-    if (rafId) {
-      cancelAnimationFrame(rafId);
-      rafId = 0;
+  const setContinueUi = (show, label = "Try again") => {
+    if (continueBtn) {
+      continueBtn.hidden = !show;
+      continueBtn.textContent = label;
+    }
+  };
+  const updateMeter = () => {
+    if (!audio) return;
+    const cur = audio.currentTime || 0;
+    const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (activeSchedule?.duration || 0);
+    if (progressEl) {
+      progressEl.value = dur > 0 ? Math.min(100, (cur / dur) * 100) : 0;
+    }
+    if (timeEl) {
+      timeEl.textContent = dur > 0 ? `${formatClock(cur)} / ${formatClock(dur)}` : formatClock(cur);
     }
   };
 
-  const detachAudioListeners = () => {
-    if (!audio) return;
-    audio.removeEventListener("playing", handlePlaying);
-    audio.removeEventListener("timeupdate", handleTimeUpdate);
-    audio.removeEventListener("seeked", handleTimeUpdate);
-    audio.removeEventListener("loadedmetadata", handleMetadata);
-    audio.removeEventListener("ended", handleEnded);
-    audio.removeEventListener("error", handleError);
-    audio.removeEventListener("pause", handlePause);
+  const cancelRaf = () => {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
   };
 
   const applySyncAtTime = (currentTime) => {
@@ -222,6 +234,7 @@ export function createWelcomePlayer({
   const tickSync = () => {
     if (phase === "stopped" || !audio) return;
     applySyncAtTime(audio.currentTime || 0);
+    updateMeter();
     if (!audio.paused && !audio.ended) {
       rafId = requestAnimationFrame(tickSync);
     } else {
@@ -232,14 +245,13 @@ export function createWelcomePlayer({
   function handleMetadata() {
     if (phase === "stopped" || !audio) return;
     if (activeSchedule && (!activeSchedule.duration || activeSchedule.method === "weighted-duration")) {
-      const text = activePart === "welcome"
-        ? (welcomeData?.text || defaultWelcomeText)
-        : (announcementData?.text || "");
+      const text = activePart === "welcome" ? (welcomeData?.text || defaultWelcomeText) : (announcementData?.text || "");
       const timing = activePart === "welcome" ? welcomeData?.timing : announcementData?.timing;
       if (text && Number.isFinite(audio.duration) && audio.duration > 0) {
         activeSchedule = buildWordSchedule(text, timing, audio.duration);
       }
     }
+    updateMeter();
   }
 
   function handlePlaying() {
@@ -252,6 +264,7 @@ export function createWelcomePlayer({
   function handleTimeUpdate() {
     if (phase === "stopped" || !audio) return;
     applySyncAtTime(audio.currentTime || 0);
+    updateMeter();
   }
 
   function handlePause() {
@@ -260,11 +273,10 @@ export function createWelcomePlayer({
 
   function handleEnded() {
     cancelRaf();
+    updateMeter();
     if (phase === "stopped") return;
     const cb = activeEnded;
-    activeEnded = null;
-    activeError = null;
-    activePlaying = null;
+    activeEnded = null; activeError = null; activePlaying = null;
     if (cb) cb();
   }
 
@@ -272,9 +284,7 @@ export function createWelcomePlayer({
     cancelRaf();
     if (phase === "stopped") return;
     const cb = activeError;
-    activeEnded = null;
-    activeError = null;
-    activePlaying = null;
+    activeEnded = null; activeError = null; activePlaying = null;
     if (cb) cb();
   }
 
@@ -312,10 +322,14 @@ export function createWelcomePlayer({
       .then(() => fetchAudio(welcomeAbort.signal, "welcome"))
       .then((payload) => {
         if (phase === "stopped") return null;
-        if (payload?.audio) {
+        if (payload?.url) {
+          welcomeData = payload;
+          welcomeUrl = payload.url;
+          welcomeIsBlob = false;
+        } else if (payload?.audio) {
           welcomeData = payload;
           welcomeUrl = base64ToBlobUrl(payload.audio, payload.mimeType || "audio/wav");
-          // Fetch announcement immediately in parallel so it is ready before welcome ends.
+          welcomeIsBlob = true;
           startAnnouncementPrefetch();
         }
         return payload;
@@ -334,22 +348,22 @@ export function createWelcomePlayer({
     cancelRaf();
     setBlockedUi(false);
     setContinueUi(false);
+    setReplayUi(true);
     setStatus("");
     onState("done");
     onComplete();
   };
 
-  const showFallback = (reason = "Sound isn’t available right now.") => {
+  const showError = (reason = "We couldn’t load the welcome audio right now. Check your internet and tap Try again.") => {
     if (phase === "stopped" || completed) return;
     phase = "error";
     cancelRaf();
     setBlockedUi(false);
-    if (!welcomeSpans.length && wordsEl) {
-      welcomeSpans = renderWordSpans(wordsEl, defaultWelcomeText);
-    }
+    setReplayUi(false);
+    if (!welcomeSpans.length && wordsEl) welcomeSpans = renderWordSpans(wordsEl, defaultWelcomeText);
     revealAll(wordsEl, welcomeSpans);
     setStatus(reason);
-    setContinueUi(true);
+    setContinueUi(true, "Try again");
     onState("error");
     onFallback(reason);
   };
@@ -358,14 +372,15 @@ export function createWelcomePlayer({
     if (!audio || !url || phase === "stopped") return onErr();
     activePart = part;
     activeSpans = spans;
-    activeSchedule = buildWordSchedule(text, timing, 0);
+    activeSchedule = buildWordSchedule(text, timing, part === "welcome" ? welcomeData?.duration || 0 : 0);
     activePlaying = () => {
       phase = nextState;
       blockedPart = null;
       setBlockedUi(false);
       setContinueUi(false);
+      setReplayUi(true);
       if (el) el.dataset.sync = "active";
-      setStatus(part === "welcome" ? "" : "");
+      setStatus("");
       onState(nextState);
     };
     activeEnded = () => {
@@ -389,10 +404,11 @@ export function createWelcomePlayer({
           phase = "blocked";
           blockedPart = part;
           setStatus("");
+          setReplayUi(false);
           setBlockedUi(
             true,
             part === "welcome"
-              ? "Tap once to turn on sound and hear your welcome."
+              ? "Tap once to listen to your welcome message."
               : "Tap once to hear the next step."
           );
           onState("blocked");
@@ -433,49 +449,79 @@ export function createWelcomePlayer({
     );
   };
 
-  const start = async () => {
-    if (started || phase === "stopped" || completed) return;
-    started = true;
-    const id = ++runId;
-    phase = "loading";
-    setBlockedUi(false);
-    setContinueUi(false);
-    if (wordsEl) wordsEl.dataset.sync = "pending";
-    setStatus("One moment…");
-    onState("loading");
-
-    const payload = await (welcomePromise || prefetch());
-    if (id !== runId || phase === "stopped" || completed) return;
-    if (!payload || payload.__error || !payload.audio || !welcomeUrl) {
-      showFallback();
-      return;
-    }
-
+  const playWelcomeFromPayload = (id, payload) => {
     const text = String(payload.text || defaultWelcomeText).trim();
     welcomeSpans = renderWordSpans(wordsEl, text);
     if (wordsEl) wordsEl.dataset.sync = "pending";
+    if (announcementEl) announcementEl.hidden = true;
     setStatus("");
 
+    const isUploaded = payload.source === "uploaded" && Boolean(payload.url);
     attemptPlayPart(
       "welcome",
       welcomeUrl,
       text,
-      payload.timing,
+      isUploaded ? null : payload.timing,
       wordsEl,
       welcomeSpans,
       "playing",
       () => {
         onState("welcome_finished");
-        playAnnouncement(id);
+        if (isUploaded) {
+          finishSequence();
+        } else {
+          playAnnouncement(id);
+        }
       },
-      () => showFallback()
+      () => showError()
     );
+  };
+
+  const start = async (forceReload = false) => {
+    if ((started && !forceReload) || phase === "stopped") return;
+    started = true;
+    completed = false;
+    const id = ++runId;
+    phase = "loading";
+    setBlockedUi(false);
+    setContinueUi(false);
+    setReplayUi(false);
+    if (progressEl) progressEl.value = 0;
+    if (timeEl) timeEl.textContent = "0:00";
+    if (wordsEl) wordsEl.dataset.sync = "pending";
+    setStatus("One moment…");
+    onState("loading");
+
+    if (forceReload) {
+      if (welcomeUrl && welcomeIsBlob) {
+        try { URL.revokeObjectURL(welcomeUrl); } catch {}
+      }
+      welcomePromise = null;
+      welcomeUrl = null;
+      welcomeData = null;
+    }
+
+    const payload = await (welcomePromise || prefetch());
+    if (id !== runId || phase === "stopped" || completed) return;
+    if (!payload || payload.__error || !welcomeUrl) {
+      showError();
+      return;
+    }
+    playWelcomeFromPayload(id, payload);
+  };
+
+  const replay = () => {
+    if (phase === "stopped" || !welcomeData || !welcomeUrl) {
+      return start(true);
+    }
+    completed = false;
+    const id = ++runId;
+    playWelcomeFromPayload(id, welcomeData);
   };
 
   const onListenClick = () => {
     if (!audio || phase === "stopped" || completed) return;
     if (phase !== "blocked") return;
-    // Call audio.play() synchronously inside the tap handler for Android Chrome autoplay unlock.
     setBlockedUi(false);
     const part = blockedPart || activePart || "welcome";
     const p = audio.play();
@@ -487,18 +533,19 @@ export function createWelcomePlayer({
         } else if (part === "announcement") {
           finishSequence();
         } else {
-          showFallback();
+          showError();
         }
       });
     }
   };
 
   const onContinueClick = () => {
-    if (phase === "stopped" || completed) return;
-    finishSequence();
+    if (phase === "stopped") return;
+    start(true);
   };
 
   listenBtn?.addEventListener("click", onListenClick);
+  replayBtn?.addEventListener("click", replay);
   continueBtn?.addEventListener("click", onContinueClick);
 
   const revealStatic = (text) => {
@@ -520,26 +567,45 @@ export function createWelcomePlayer({
     activeEnded = null;
     activeError = null;
     activePlaying = null;
-    detachAudioListeners();
     if (audio) {
+      audio.removeEventListener("playing", handlePlaying);
+      audio.removeEventListener("timeupdate", handleTimeUpdate);
+      audio.removeEventListener("seeked", handleTimeUpdate);
+      audio.removeEventListener("loadedmetadata", handleMetadata);
+      audio.removeEventListener("ended", handleEnded);
+      audio.removeEventListener("error", handleError);
+      audio.removeEventListener("pause", handlePause);
       try { audio.pause(); } catch {}
       try { audio.removeAttribute("src"); audio.load?.(); } catch {}
     }
-    if (welcomeUrl) {
+    if (welcomeUrl && welcomeIsBlob) {
       try { URL.revokeObjectURL(welcomeUrl); } catch {}
-      welcomeUrl = null;
     }
+    welcomeUrl = null;
     if (announcementUrl) {
       try { URL.revokeObjectURL(announcementUrl); } catch {}
       announcementUrl = null;
     }
     listenBtn?.removeEventListener("click", onListenClick);
+    replayBtn?.removeEventListener("click", replay);
     continueBtn?.removeEventListener("click", onContinueClick);
+  };
+
+  const pause = () => {
+    cancelRaf();
+    activeEnded = null;
+    activeError = null;
+    activePlaying = null;
+    if (audio) {
+      try { audio.pause(); } catch {}
+    }
   };
 
   return {
     prefetch,
     start,
+    replay,
+    pause,
     stop,
     revealStatic,
     getState: () => phase

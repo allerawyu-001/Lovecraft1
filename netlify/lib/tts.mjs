@@ -3,7 +3,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { VALID_VOICE_IDS } from "./experience.mjs";
 
-export const WELCOME_TEXT = "Sannu Hauwa'u. Kafin mu fara, ina so ki sani cewa wannan lokacin ba na al'ada bane. Akwai wani abu na musamman da ke jiran ki. Kina shirye?";
+export const WELCOME_TEXT = "Wannan ba wata rana ba ce ta yau da kullum, irin ranakun da kika saba yi ba. Wannan lokaci ne na musamman, wanda aka tsara kuma aka tanada domin ke kaɗai, daga wani mutum da yake kula da ke, yake daraja ki, kuma yake ƙaunarki.";
 export const ANNOUNCEMENT_TEXT = "Hauwa'u, yanzu za mu fara idan har kina shirye. Yanzu za ki ga kamar wani kira ya shigo. Sai ki ɗaga wayar, sannan ki ci gaba da tattaunawa da wanda aka turo miki.";
 
 // Server-side in-memory cache and in-flight deduplication keyed by voiceName + text

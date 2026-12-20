@@ -71,10 +71,109 @@ body[data-screen=loading] [data-for=loading],
 body[data-screen=invalid] [data-for=invalid],
 body[data-screen=unreachable] [data-for=unreachable],
 body[data-screen=welcome] [data-for=welcome],
+body[data-screen=declined] [data-for=declined],
 body[data-screen=call] [data-for=call],
-body[data-screen=end] [data-for=end],
-body[data-screen=ready] [data-for=ready] {
+body[data-screen=voice_message] [data-for=voice_message],
+body[data-screen=music] [data-for=music],
+body[data-screen=gallery] [data-for=gallery],
+body[data-screen=end] [data-for=end] {
   display: flex;
+}
+
+.stage-screen {
+  gap: 16px;
+  justify-content: flex-start;
+  padding-bottom: calc(28px + env(safe-area-inset-bottom, 0px));
+}
+
+.gallery-screen {
+  max-width: 600px;
+}
+
+body[data-screen=gallery] {
+  background-color: #0b0209;
+  background-image:
+    radial-gradient(ellipse 90% 60% at 50% 35%, rgba(75, 25, 56, 0.34) 0%, rgba(16, 4, 13, 0.92) 65%, #070106 100%);
+}
+
+body[data-screen=gallery] .particles {
+  opacity: 0.25;
+}
+
+.gallery-screen > .wordmark,
+.gallery-screen > .stage-heading,
+.gallery-screen > .stage-footer {
+  position: relative;
+  z-index: 2;
+}
+
+.stage-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.stage-step {
+  font-size: 0.78rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.stage-footer {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.gallery-actions {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.welcome-meter {
+  width: 100%;
+  max-width: 300px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: rgba(243, 233, 230, 0.78);
+  font-variant-numeric: tabular-nums;
+}
+
+.welcome-meter progress {
+  flex: 1;
+  height: 6px;
+  accent-color: var(--gold);
+}
+
+#voiceMessagePlayer,
+#musicPlayer,
+#photoGallery,
+#miniMusicSlot {
+  width: 100%;
+}
+
+.ringtone-unlock-btn {
+  min-height: 38px;
+  padding: 6px 16px;
+  font-size: 0.86rem;
+}
+
+.call-action-labels {
+  display: flex;
+  justify-content: center;
+  gap: 72px;
+  font-size: 0.82rem;
+  color: rgba(243, 233, 230, 0.78);
+  margin-top: -6px;
 }
 
 /* Screen Specific Adjustments */

@@ -1,4 +1,6 @@
-// "My Message": multi-image, multi-audio, and video studio backed by Cloudinary authenticated storage.
+// "My Message": 6 clearly separated Cloudinary media sections for the complete recipient experience.
+// 1. Welcome Audio, 2. Incoming Call Ringtone, 3. Personal Voice Message,
+// 4. Music Tracks (multi + reorder), 5. Photographs (multi + order + caption), 6. Videos (optional).
 import { createPlayer } from "./message.js";
 import { askConfirm } from "./confirm.js";
 
@@ -68,27 +70,15 @@ const formatBytes = (bytes) => {
 const formatDuration = (sec) => {
   if (!Number.isFinite(sec) || sec <= 0) return "Length pending";
   const total = Math.round(sec);
-  const m = Math.floor(total / 60);
-  const s = String(total % 60).padStart(2, "0");
-  return `${m}:${s}`;
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
 };
 
 const shortMime = (mime) => {
   const map = {
-    "audio/mpeg": "MP3",
-    "audio/mp4": "M4A",
-    "audio/wav": "WAV",
-    "audio/ogg": "OGG",
-    "audio/webm": "WebM",
-    "audio/aac": "AAC",
-    "audio/flac": "FLAC",
-    "video/mp4": "MP4",
-    "video/webm": "WebM",
-    "video/quicktime": "MOV",
-    "video/ogg": "OGV",
-    "image/jpeg": "JPEG",
-    "image/png": "PNG",
-    "image/webp": "WebP"
+    "audio/mpeg": "MP3", "audio/mp4": "M4A", "audio/wav": "WAV", "audio/ogg": "OGG",
+    "audio/webm": "WebM", "audio/aac": "AAC", "audio/flac": "FLAC",
+    "video/mp4": "MP4", "video/webm": "WebM", "video/quicktime": "MOV", "video/ogg": "OGV",
+    "image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WebP"
   };
   return map[mime] || String(mime || "").split("/").pop()?.toUpperCase() || "";
 };
@@ -140,7 +130,6 @@ function probeDurationWithElement(tagName, url) {
   });
 }
 
-// Measures real duration and a 48-bar waveform when decodable, falling back gracefully on mobile formats.
 async function measureAudio(blob, url) {
   const fallbackDur = await probeDurationWithElement("audio", url);
   if (blob.size <= 12 * 1024 * 1024 && typeof AudioContext !== "undefined") {
@@ -159,7 +148,7 @@ async function measureAudio(blob, url) {
         peaks: raw.map((v) => Math.round((v / top) * 100) / 100)
       };
     } catch {
-      // Fall through to metadata duration + neutral peaks
+      // Fallback below
     } finally {
       context?.close?.().catch?.(() => {});
     }
@@ -169,11 +158,7 @@ async function measureAudio(blob, url) {
 
 async function decodeImage(picked) {
   if (typeof createImageBitmap === "function") {
-    try {
-      return await createImageBitmap(picked, { imageOrientation: "from-image" });
-    } catch {
-      // Try HTMLImageElement fallback below
-    }
+    try { return await createImageBitmap(picked, { imageOrientation: "from-image" }); } catch {}
   }
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(picked);
@@ -198,7 +183,6 @@ const renderToBlob = (image, maxDim, type, quality) => new Promise((done) => {
   canvas.toBlob(done, type, quality);
 });
 
-// Redraws through a canvas to strip EXIF metadata, preserve orientation, and fit within photo limits.
 async function cleanPhoto(picked, maxBytes) {
   const rawType = resolvePhotoMime(picked);
   if (!rawType) throw new Error("Use a JPEG, JPG, PNG or WebP image.");
@@ -232,7 +216,6 @@ function blobToBase64(blob) {
   });
 }
 
-// Direct signed browser upload to Cloudinary via multipart/form-data POST with live progress.
 const uploadToCloudinary = (signed, blob, fileName, progress) => new Promise((done, failed) => {
   const form = new FormData();
   form.append("file", blob, fileName || "media");
@@ -292,10 +275,11 @@ const formatUploadError = (error) => {
 
 export function createStudio(root, api, onChange) {
   let id = null, info = null, player = null, recorder = null, stream = null, timer = 0;
-  let edited = false, uploadingQueue = false, generation = 0;
-  let photoQueue = []; // { localId, clientUploadId, file, fileName, size, url, state, progress, error, replaceId }
-  let audioQueue = []; // { localId, clientUploadId, blob, fileName, contentType, size, url, duration, peaks, state, progress, error }
-  let videoQueue = []; // { localId, clientUploadId, file, fileName, contentType, size, url, duration, state, progress, error }
+  let editedPhotos = false, editedMusic = false, uploadingQueue = false, generation = 0;
+  let photoQueue = [];
+  let musicQueue = [];
+  let videoQueue = [];
+  let singleUpload = null; // { kind, fileName, state, progress, text, error }
 
   const statusEl = el("p", { id: "studioStatus", role: "status" });
   const say = (text = "") => { statusEl.textContent = text; };
@@ -319,327 +303,17 @@ export function createStudio(root, api, onChange) {
   function updateSummaryCallback() {
     if (!id || !info) return;
     onChange(id, {
-      hasAudio: Boolean(info.audio || (info.audioList && info.audioList.length > 0)),
-      audioCount: info.audioList ? info.audioList.length : (info.audio ? 1 : 0),
-      videoCount: info.videoList ? info.videoList.length : 0,
-      photoCount: info.photoList ? info.photoList.length : (info.photos || 0)
+      hasWelcomeAudio: Boolean(info.hasWelcomeAudio || info.welcomeAudio?.url),
+      hasRingtone: Boolean(info.hasRingtone || info.ringtone?.url),
+      hasVoiceMessage: Boolean(info.hasVoiceMessage || info.voiceMessage?.url),
+      hasAudio: Boolean(info.hasVoiceMessage || info.voiceMessage?.url || info.audio),
+      musicCount: (info.musicList || []).length,
+      audioCount: (info.voiceMessage ? 1 : 0) + (info.musicList || []).length,
+      videoCount: (info.videoList || []).length,
+      photoCount: (info.photoList || []).length
     });
   }
 
-  async function queueAudioFiles(files) {
-    if (!info) return;
-    const maxFiles = info.limits.audioFiles || 6;
-    const activeQueued = audioQueue.filter((item) => item.state !== "done").length;
-    const remaining = maxFiles - info.audioList.length - activeQueued;
-    if (remaining <= 0) {
-      return say(`You can add up to ${maxFiles} audio files for this invitation.`);
-    }
-    const accepted = files.slice(0, remaining);
-    const skipped = files.length - accepted.length;
-
-    for (const file of accepted) {
-      const contentType = resolveAudioMime(file);
-      const localId = `aud-${seqId++}`;
-      if (!contentType) {
-        audioQueue.push({
-          localId,
-          blob: file,
-          fileName: file.name || "audio",
-          contentType: "",
-          size: file.size || 0,
-          url: null,
-          duration: null,
-          peaks: DEFAULT_PEAKS,
-          state: "error",
-          progress: 0,
-          error: "Unsupported audio format. Use MP3, WAV, M4A, OGG, WebM, AAC, or FLAC."
-        });
-        continue;
-      }
-      if (file.size > info.limits.audioBytes) {
-        audioQueue.push({
-          localId,
-          blob: file,
-          fileName: file.name || "audio",
-          contentType,
-          size: file.size,
-          url: null,
-          duration: null,
-          peaks: DEFAULT_PEAKS,
-          state: "error",
-          progress: 0,
-          error: `File exceeds the ${Math.round(info.limits.audioBytes / (1024 * 1024))} MB limit.`
-        });
-        continue;
-      }
-      const url = URL.createObjectURL(file);
-      const item = {
-        localId,
-        clientUploadId: newUploadId(),
-        blob: file,
-        fileName: file.name || `audio-${Date.now()}`,
-        contentType,
-        size: file.size,
-        url,
-        duration: null,
-        peaks: DEFAULT_PEAKS,
-        state: "ready",
-        progress: 0,
-        statusText: "",
-        error: ""
-      };
-      audioQueue.push(item);
-      render();
-      measureAudio(file, url).then((details) => {
-        if (!audioQueue.includes(item)) return;
-        item.duration = details.duration;
-        item.peaks = details.peaks;
-        if (details.duration && details.duration > info.limits.seconds + 1) {
-          item.state = "error";
-          item.error = `Audio exceeds ${Math.round(info.limits.seconds / 60)} minutes.`;
-        }
-        render();
-      }).catch(() => {});
-    }
-    say(
-      skipped > 0
-        ? `Added ${accepted.length} audio file(s). ${skipped} skipped (max ${maxFiles} per invitation). Review and click Upload.`
-        : `Added ${accepted.length} audio file(s). Preview below, then click Upload.`
-    );
-    render();
-  }
-
-  async function queueVideoFiles(files) {
-    if (!info) return;
-    const maxVideos = info.limits.videos || 4;
-    const maxBytes = info.limits.videoBytes || 50 * 1024 * 1024;
-    const maxSec = info.limits.videoSeconds || 300;
-    const activeQueued = videoQueue.filter((item) => item.state !== "done").length;
-    const remaining = maxVideos - info.videoList.length - activeQueued;
-    if (remaining <= 0) {
-      return say(`You can add up to ${maxVideos} videos for this invitation.`);
-    }
-    const accepted = files.slice(0, remaining);
-    const skipped = files.length - accepted.length;
-
-    for (const file of accepted) {
-      const contentType = resolveVideoMime(file);
-      const localId = `vid-${seqId++}`;
-      if (!contentType) {
-        videoQueue.push({
-          localId,
-          file,
-          fileName: file.name || "video",
-          contentType: "",
-          size: file.size || 0,
-          url: null,
-          duration: null,
-          state: "error",
-          progress: 0,
-          error: "Unsupported video format. Use MP4, WebM, MOV, or OGG."
-        });
-        continue;
-      }
-      if (file.size > maxBytes) {
-        videoQueue.push({
-          localId,
-          file,
-          fileName: file.name || "video",
-          contentType,
-          size: file.size,
-          url: null,
-          duration: null,
-          state: "error",
-          progress: 0,
-          error: `Video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`
-        });
-        continue;
-      }
-      const url = URL.createObjectURL(file);
-      const item = {
-        localId,
-        clientUploadId: newUploadId(),
-        file,
-        fileName: file.name || `video-${Date.now()}.mp4`,
-        contentType,
-        size: file.size,
-        url,
-        duration: null,
-        state: "ready",
-        progress: 0,
-        statusText: "",
-        error: ""
-      };
-      videoQueue.push(item);
-      render();
-      probeDurationWithElement("video", url).then((dur) => {
-        if (!videoQueue.includes(item)) return;
-        item.duration = dur;
-        if (dur && dur > maxSec + 1) {
-          item.state = "error";
-          item.error = `Video exceeds ${Math.round(maxSec / 60)} minutes.`;
-        }
-        render();
-      }).catch(() => {});
-    }
-    say(
-      skipped > 0
-        ? `Added ${accepted.length} video(s). ${skipped} skipped (max ${maxVideos} per invitation). Review and click Upload.`
-        : `Added ${accepted.length} video(s). Preview below, then click Upload.`
-    );
-    render();
-  }
-
-  function queuePhotoFiles(files, replaceId = null) {
-    if (!info) return;
-    if (replaceId) {
-      if (uploadingQueue) return;
-      const picked = files[0];
-      if (!picked) return;
-      const mime = resolvePhotoMime(picked);
-      if (!mime) return say("Use a JPEG, JPG, PNG, or WebP picture.");
-      const localId = `img-${seqId++}`;
-      const url = URL.createObjectURL(picked);
-      const item = {
-        localId,
-        clientUploadId: newUploadId(),
-        file: picked,
-        fileName: picked.name || "photo",
-        size: picked.size,
-        url,
-        state: "ready",
-        progress: 0,
-        statusText: "",
-        error: "",
-        replaceId
-      };
-      photoQueue.push(item);
-      uploadingQueue = true;
-      render();
-      uploadOnePhoto(item)
-        .then(async (ok) => {
-          if (ok) {
-            revokeItem(item);
-            photoQueue = photoQueue.filter((p) => p !== item);
-            await refreshQuiet();
-            say(`Replaced with "${item.fileName}".`);
-          }
-        })
-        .finally(() => {
-          uploadingQueue = false;
-          render();
-        });
-      return;
-    }
-
-    const maxPhotos = info.limits.photos || 12;
-    const activeQueued = photoQueue.filter((item) => item.state !== "done").length;
-    const remaining = maxPhotos - info.photoList.length - activeQueued;
-    if (remaining <= 0) {
-      return say(`You can add up to ${maxPhotos} pictures for this invitation.`);
-    }
-    const accepted = files.slice(0, remaining);
-    const skipped = files.length - accepted.length;
-
-    for (const file of accepted) {
-      const mime = resolvePhotoMime(file);
-      const localId = `img-${seqId++}`;
-      if (!mime) {
-        photoQueue.push({
-          localId,
-          file,
-          fileName: file.name || "image",
-          size: file.size || 0,
-          url: null,
-          state: "error",
-          progress: 0,
-          error: "Unsupported image format. Use JPEG, JPG, PNG, or WebP.",
-          replaceId: null
-        });
-        continue;
-      }
-      if (file.size > 25 * 1024 * 1024) {
-        photoQueue.push({
-          localId,
-          file,
-          fileName: file.name || "image",
-          size: file.size,
-          url: null,
-          state: "error",
-          progress: 0,
-          error: "Image is over 25 MB.",
-          replaceId: null
-        });
-        continue;
-      }
-      photoQueue.push({
-        localId,
-        clientUploadId: newUploadId(),
-        file,
-        fileName: file.name || `photo-${Date.now()}.jpg`,
-        size: file.size,
-        url: URL.createObjectURL(file),
-        state: "ready",
-        progress: 0,
-        statusText: "",
-        error: "",
-        replaceId: null
-      });
-    }
-    say(
-      skipped > 0
-        ? `Added ${accepted.length} picture(s). ${skipped} skipped (max ${maxPhotos} per invitation). Review and click Upload.`
-        : `Added ${accepted.length} picture(s). Preview below, then click Upload.`
-    );
-    render();
-  }
-
-  async function record() {
-    if (uploadingQueue || recorder) return;
-    if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
-      return say("This browser cannot record. Upload an audio file instead.");
-    }
-    const mine = generation;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (mine !== generation) return stream.getTracks().forEach((t) => t.stop());
-      const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((t) =>
-        MediaRecorder.isTypeSupported(t)
-      );
-      const chunks = [], started = Date.now();
-      recorder = new MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 96000 });
-      const current = recorder, tracks = stream;
-      current.ondataavailable = (e) => e.data.size && chunks.push(e.data);
-      current.onerror = () => stopRecording("Recording was interrupted.");
-      tracks.getTracks()[0].onended = () => stopRecording("The microphone was disconnected.");
-      current.onstop = async () => {
-        clearInterval(timer);
-        tracks.getTracks().forEach((t) => t.stop());
-        recorder = null;
-        if (mine !== generation) return;
-        const rawMime = (current.mimeType || "audio/webm").split(";")[0];
-        const ext = rawMime.includes("mp4") ? "m4a" : rawMime.includes("ogg") ? "ogg" : "webm";
-        const recordedFile = new File(chunks, `voice-recording-${new Date().toISOString().slice(11, 19).replace(/:/g, "-")}.${ext}`, { type: rawMime });
-        await queueAudioFiles([recordedFile]);
-      };
-      current.start(1000);
-      render();
-      timer = setInterval(() => {
-        const seconds = Math.floor((Date.now() - started) / 1000);
-        say(`● Recording ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
-        if (seconds >= (info.limits.seconds || 600)) stopRecording("Maximum length reached.");
-      }, 250);
-    } catch (error) {
-      say(
-        error.name === "NotAllowedError"
-          ? "Microphone access is off. Allow it in the browser, or upload audio files instead."
-          : "Recording could not start. You can upload audio files instead."
-      );
-    }
-  }
-
-  // Signed direct upload to Cloudinary -> server verification (finalize).
-  // Falls back to authenticated server proxy (uploadDirect) only on network interruption for files <= 4 MB.
   async function uploadWithCloudinary(kind, blob, meta, onProgress) {
     const contentType = meta.contentType || (blob.type || "").split(";")[0].toLowerCase();
     onProgress("uploading", 10, "Preparing secure upload…");
@@ -664,7 +338,6 @@ export function createStudio(root, api, onChange) {
       shouldFinalize = true;
     } catch (err) {
       directError = err;
-      // With Overwrite disabled, a retry may hit "already exists" if the first upload reached Cloudinary.
       if (err?.isAlreadyExists) shouldFinalize = true;
     }
 
@@ -674,6 +347,7 @@ export function createStudio(root, api, onChange) {
         kind,
         publicId,
         fileName: meta.fileName,
+        title: meta.title || undefined,
         contentType,
         clientUploadId: meta.clientUploadId || undefined,
         replaceId: meta.replaceId || undefined,
@@ -692,6 +366,7 @@ export function createStudio(root, api, onChange) {
         kind,
         contentType,
         fileName: meta.fileName,
+        title: meta.title || undefined,
         clientUploadId: meta.clientUploadId || undefined,
         dataBase64,
         replaceId: meta.replaceId || undefined,
@@ -706,13 +381,252 @@ export function createStudio(root, api, onChange) {
     throw directError || new Error("Upload failed.");
   }
 
+  async function uploadSingleAudio(kind, label, file) {
+    if (uploadingQueue || !info || !file) return;
+    const contentType = resolveAudioMime(file);
+    if (!contentType) {
+      return say("Unsupported audio format. Use MP3, WAV, M4A, OGG, WebM, AAC, or FLAC.");
+    }
+    const maxBytes = kind === "ringtone" ? (info.limits.ringtoneBytes || 10 * 1024 * 1024) : (info.limits.audioBytes || 20 * 1024 * 1024);
+    const maxSec = kind === "ringtone" ? (info.limits.ringtoneSeconds || 90) : (info.limits.seconds || 600);
+    if (file.size > maxBytes) {
+      return say(`${label} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+    }
+
+    const mine = generation;
+    const tempUrl = URL.createObjectURL(file);
+    uploadingQueue = true;
+    singleUpload = { kind, fileName: file.name, state: "uploading", progress: 5, text: "Preparing audio…", error: "" };
+    render();
+    try {
+      const measured = await measureAudio(file, tempUrl);
+      if (measured.duration && measured.duration > maxSec + 1) {
+        throw new Error(kind === "ringtone" ? `Ringtone must be ${maxSec} seconds or shorter.` : `${label} exceeds ${Math.round(maxSec / 60)} minutes.`);
+      }
+      await uploadWithCloudinary(
+        kind,
+        file,
+        {
+          fileName: file.name || `${kind}.mp3`,
+          contentType,
+          clientUploadId: newUploadId(),
+          duration: measured.duration,
+          peaks: measured.peaks
+        },
+        (st, pct, text) => {
+          if (mine !== generation) return;
+          singleUpload = { kind, fileName: file.name, state: st, progress: pct, text: text || "", error: "" };
+          renderSingleProgress(kind, st, pct, text);
+        }
+      );
+      if (mine !== generation) return;
+      singleUpload = null;
+      await refreshQuiet();
+      say(`${label} saved securely.`);
+    } catch (error) {
+      if (mine !== generation) return;
+      singleUpload = { kind, fileName: file.name, state: "error", progress: 0, text: "", error: formatUploadError(error) };
+      say(`Not saved. ${formatUploadError(error)}`);
+    } finally {
+      try { URL.revokeObjectURL(tempUrl); } catch {}
+      uploadingQueue = false;
+      render();
+    }
+  }
+
+  function renderSingleProgress(kind, st, pct, text = "") {
+    const box = root.querySelector(`[data-single-progress="${kind}"]`);
+    if (!box) return;
+    const bar = box.querySelector("progress");
+    const badge = box.querySelector(".media-badge");
+    if (bar) { bar.hidden = false; bar.value = pct; }
+    if (badge) {
+      badge.className = `media-badge is-${st}`;
+      badge.textContent = text || `${pct}%`;
+    }
+  }
+
+  async function recordVoiceMessage() {
+    if (uploadingQueue || recorder) return;
+    if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) {
+      return say("This browser cannot record. Upload an audio file instead.");
+    }
+    const mine = generation;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (mine !== generation) return stream.getTracks().forEach((t) => t.stop());
+      const type = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find((t) =>
+        MediaRecorder.isTypeSupported(t)
+      );
+      const chunks = [], started = Date.now();
+      recorder = new MediaRecorder(stream, { ...(type && { mimeType: type }), audioBitsPerSecond: 96000 });
+      const currentRec = recorder, tracks = stream;
+      currentRec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      currentRec.onerror = () => stopRecording("Recording was interrupted.");
+      tracks.getTracks()[0].onended = () => stopRecording("The microphone was disconnected.");
+      currentRec.onstop = async () => {
+        clearInterval(timer);
+        tracks.getTracks().forEach((t) => t.stop());
+        recorder = null;
+        if (mine !== generation) return;
+        const rawMime = (currentRec.mimeType || "audio/webm").split(";")[0];
+        const ext = rawMime.includes("mp4") ? "m4a" : rawMime.includes("ogg") ? "ogg" : "webm";
+        const recordedFile = new File(chunks, `personal-voice-message-${new Date().toISOString().slice(11, 19).replace(/:/g, "-")}.${ext}`, { type: rawMime });
+        await uploadSingleAudio("audio", "Personal voice message", recordedFile);
+      };
+      currentRec.start(1000);
+      render();
+      timer = setInterval(() => {
+        const seconds = Math.floor((Date.now() - started) / 1000);
+        say(`● Recording personal voice message ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
+        if (seconds >= (info.limits.seconds || 600)) stopRecording("Maximum length reached.");
+      }, 250);
+    } catch (error) {
+      say(
+        error.name === "NotAllowedError"
+          ? "Microphone access is off. Allow it in the browser, or upload an audio file instead."
+          : "Recording could not start. You can upload an audio file instead."
+      );
+    }
+  }
+
+  async function queueMusicFiles(files) {
+    if (!info) return;
+    const maxTracks = info.limits.musicTracks || 6;
+    const activeQueued = musicQueue.filter((item) => item.state !== "done").length;
+    const remaining = maxTracks - (info.musicList || []).length - activeQueued;
+    if (remaining <= 0) return say(`You can add up to ${maxTracks} music tracks for this invitation.`);
+    const accepted = files.slice(0, remaining);
+    const skipped = files.length - accepted.length;
+
+    for (const file of accepted) {
+      const contentType = resolveAudioMime(file);
+      const localId = `mus-${seqId++}`;
+      if (!contentType) {
+        musicQueue.push({ localId, blob: file, fileName: file.name || "track", title: file.name || "Track", contentType: "", size: file.size || 0, url: null, duration: null, peaks: DEFAULT_PEAKS, state: "error", progress: 0, error: "Unsupported audio format. Use MP3, WAV, M4A, OGG, WebM, AAC, or FLAC." });
+        continue;
+      }
+      if (file.size > info.limits.audioBytes) {
+        musicQueue.push({ localId, blob: file, fileName: file.name || "track", title: file.name || "Track", contentType, size: file.size, url: null, duration: null, peaks: DEFAULT_PEAKS, state: "error", progress: 0, error: `File exceeds ${Math.round(info.limits.audioBytes / (1024 * 1024))} MB.` });
+        continue;
+      }
+      const url = URL.createObjectURL(file);
+      const cleanTitle = (file.name || "Track").replace(/\.[^.]+$/, "").slice(0, 80);
+      const item = { localId, clientUploadId: newUploadId(), blob: file, fileName: file.name || `track-${Date.now()}`, title: cleanTitle, contentType, size: file.size, url, duration: null, peaks: DEFAULT_PEAKS, state: "ready", progress: 0, statusText: "", error: "" };
+      musicQueue.push(item);
+      render();
+      measureAudio(file, url).then((details) => {
+        if (!musicQueue.includes(item)) return;
+        item.duration = details.duration;
+        item.peaks = details.peaks;
+        if (details.duration && details.duration > info.limits.seconds + 1) {
+          item.state = "error";
+          item.error = `Track exceeds ${Math.round(info.limits.seconds / 60)} minutes.`;
+        }
+        render();
+      }).catch(() => {});
+    }
+    say(skipped > 0 ? `Added ${accepted.length} track(s). ${skipped} skipped (max ${maxTracks}). Click Upload below.` : `Added ${accepted.length} music track(s). Click Upload below.`);
+    render();
+  }
+
+  async function queueVideoFiles(files) {
+    if (!info) return;
+    const maxVideos = info.limits.videos || 4;
+    const maxBytes = info.limits.videoBytes || 50 * 1024 * 1024;
+    const maxSec = info.limits.videoSeconds || 300;
+    const activeQueued = videoQueue.filter((item) => item.state !== "done").length;
+    const remaining = maxVideos - (info.videoList || []).length - activeQueued;
+    if (remaining <= 0) return say(`You can add up to ${maxVideos} videos for this invitation.`);
+    const accepted = files.slice(0, remaining);
+    const skipped = files.length - accepted.length;
+
+    for (const file of accepted) {
+      const contentType = resolveVideoMime(file);
+      const localId = `vid-${seqId++}`;
+      if (!contentType) {
+        videoQueue.push({ localId, file, fileName: file.name || "video", contentType: "", size: file.size || 0, url: null, duration: null, state: "error", progress: 0, error: "Unsupported video format. Use MP4, WebM, MOV, or OGG." });
+        continue;
+      }
+      if (file.size > maxBytes) {
+        videoQueue.push({ localId, file, fileName: file.name || "video", contentType, size: file.size, url: null, duration: null, state: "error", progress: 0, error: `Video exceeds ${Math.round(maxBytes / (1024 * 1024))} MB.` });
+        continue;
+      }
+      const url = URL.createObjectURL(file);
+      const item = { localId, clientUploadId: newUploadId(), file, fileName: file.name || `video-${Date.now()}.mp4`, contentType, size: file.size, url, duration: null, state: "ready", progress: 0, statusText: "", error: "" };
+      videoQueue.push(item);
+      render();
+      probeDurationWithElement("video", url).then((dur) => {
+        if (!videoQueue.includes(item)) return;
+        item.duration = dur;
+        if (dur && dur > maxSec + 1) {
+          item.state = "error";
+          item.error = `Video exceeds ${Math.round(maxSec / 60)} minutes.`;
+        }
+        render();
+      }).catch(() => {});
+    }
+    say(skipped > 0 ? `Added ${accepted.length} video(s). ${skipped} skipped.` : `Added ${accepted.length} video(s). Click Upload below.`);
+    render();
+  }
+
+  function queuePhotoFiles(files, replaceId = null) {
+    if (!info) return;
+    if (replaceId) {
+      if (uploadingQueue) return;
+      const picked = files[0];
+      if (!picked) return;
+      if (!resolvePhotoMime(picked)) return say("Use a JPEG, JPG, PNG, or WebP picture.");
+      const item = { localId: `img-${seqId++}`, clientUploadId: newUploadId(), file: picked, fileName: picked.name || "photo", size: picked.size, url: URL.createObjectURL(picked), state: "ready", progress: 0, statusText: "", error: "", replaceId };
+      photoQueue.push(item);
+      uploadingQueue = true;
+      render();
+      uploadOnePhoto(item).then(async (ok) => {
+        if (ok) { revokeItem(item); photoQueue = photoQueue.filter((p) => p !== item); await refreshQuiet(); say(`Replaced with "${item.fileName}".`); }
+      }).finally(() => { uploadingQueue = false; render(); });
+      return;
+    }
+
+    const maxPhotos = info.limits.photos || 12;
+    const activeQueued = photoQueue.filter((item) => item.state !== "done").length;
+    const remaining = maxPhotos - (info.photoList || []).length - activeQueued;
+    if (remaining <= 0) return say(`You can add up to ${maxPhotos} pictures.`);
+    const accepted = files.slice(0, remaining);
+    const skipped = files.length - accepted.length;
+
+    for (const file of accepted) {
+      const mime = resolvePhotoMime(file);
+      const localId = `img-${seqId++}`;
+      if (!mime) {
+        photoQueue.push({ localId, file, fileName: file.name || "image", size: file.size || 0, url: null, state: "error", progress: 0, error: "Unsupported image format. Use JPEG, JPG, PNG, or WebP.", replaceId: null });
+        continue;
+      }
+      if (file.size > 25 * 1024 * 1024) {
+        photoQueue.push({ localId, file, fileName: file.name || "image", size: file.size, url: null, state: "error", progress: 0, error: "Image is over 25 MB.", replaceId: null });
+        continue;
+      }
+      photoQueue.push({ localId, clientUploadId: newUploadId(), file, fileName: file.name || `photo-${Date.now()}.jpg`, size: file.size, url: URL.createObjectURL(file), state: "ready", progress: 0, statusText: "", error: "", replaceId: null });
+    }
+    say(skipped > 0 ? `Added ${accepted.length} picture(s). ${skipped} skipped.` : `Added ${accepted.length} picture(s). Click Upload below.`);
+    render();
+  }
+
+  function renderQueueItemProgress(localId, st, pct, text = "") {
+    const row = root.querySelector(`[data-local-id="${localId}"]`);
+    if (!row) return;
+    const bar = row.querySelector("progress");
+    const badge = row.querySelector(".media-badge");
+    if (bar) { bar.hidden = false; bar.value = pct; }
+    if (badge) {
+      badge.className = `media-badge is-${st}`;
+      badge.textContent = text || (st === "verifying" ? "Saving to Cloudinary…" : st === "done" ? "Uploaded successfully" : `Uploading… ${pct}%`);
+    }
+  }
+
   async function uploadOnePhoto(item) {
     if (!item || item.state === "uploading" || item.state === "verifying" || item.state === "done") return false;
     const mine = generation;
-    item.state = "uploading";
-    item.progress = 5;
-    item.statusText = "Preparing picture…";
-    item.error = "";
+    item.state = "uploading"; item.progress = 5; item.statusText = "Preparing picture…"; item.error = "";
     render();
     try {
       const cleaned = await cleanPhoto(item.file, info.limits.photoBytes);
@@ -724,78 +638,53 @@ export function createStudio(root, api, onChange) {
         { fileName: item.fileName, contentType, replaceId: item.replaceId, clientUploadId: item.clientUploadId },
         (st, pct, text) => {
           if (mine !== generation) return;
-          item.state = st;
-          item.progress = pct;
-          item.statusText = text || "";
+          item.state = st; item.progress = pct; item.statusText = text || "";
           renderQueueItemProgress(item.localId, st, pct, text);
         }
       );
       if (mine !== generation) return false;
-      item.state = "done";
-      item.progress = 100;
-      item.statusText = "Uploaded successfully";
-      item.error = "";
+      item.state = "done"; item.progress = 100; item.statusText = "Uploaded successfully";
       return true;
     } catch (error) {
       if (mine !== generation) return false;
-      item.state = "error";
-      item.progress = 0;
-      item.statusText = "";
-      item.error = formatUploadError(error);
+      item.state = "error"; item.progress = 0; item.statusText = ""; item.error = formatUploadError(error);
       render();
       return false;
     }
   }
 
-  async function uploadOneAudio(item) {
+  async function uploadOneMusic(item) {
     if (!item || item.state === "uploading" || item.state === "verifying" || item.state === "done") return false;
     const mine = generation;
-    item.state = "uploading";
-    item.progress = 5;
-    item.statusText = "Preparing audio…";
-    item.error = "";
+    item.state = "uploading"; item.progress = 5; item.statusText = "Preparing track…"; item.error = "";
     render();
     try {
       if (!item.contentType) throw new Error("Unsupported audio format.");
-      if (item.size > info.limits.audioBytes) throw new Error("Audio file exceeds the 20 MB limit.");
+      if (item.size > info.limits.audioBytes) throw new Error("Music track exceeds 20 MB.");
       if (!item.duration && item.url) {
         const measured = await measureAudio(item.blob, item.url);
         item.duration = measured.duration;
         item.peaks = measured.peaks;
       }
       if (item.duration && item.duration > info.limits.seconds + 1) {
-        throw new Error(`Audio exceeds ${Math.round(info.limits.seconds / 60)} minutes.`);
+        throw new Error(`Track exceeds ${Math.round(info.limits.seconds / 60)} minutes.`);
       }
       await uploadWithCloudinary(
-        "audio",
+        "music",
         item.blob,
-        {
-          fileName: item.fileName,
-          contentType: item.contentType,
-          clientUploadId: item.clientUploadId,
-          duration: item.duration,
-          peaks: item.peaks
-        },
+        { fileName: item.fileName, title: item.title, contentType: item.contentType, clientUploadId: item.clientUploadId, duration: item.duration, peaks: item.peaks },
         (st, pct, text) => {
           if (mine !== generation) return;
-          item.state = st;
-          item.progress = pct;
-          item.statusText = text || "";
+          item.state = st; item.progress = pct; item.statusText = text || "";
           renderQueueItemProgress(item.localId, st, pct, text);
         }
       );
       if (mine !== generation) return false;
-      item.state = "done";
-      item.progress = 100;
-      item.statusText = "Uploaded successfully";
-      item.error = "";
+      item.state = "done"; item.progress = 100; item.statusText = "Uploaded successfully";
       return true;
     } catch (error) {
       if (mine !== generation) return false;
-      item.state = "error";
-      item.progress = 0;
-      item.statusText = "";
-      item.error = formatUploadError(error);
+      item.state = "error"; item.progress = 0; item.statusText = ""; item.error = formatUploadError(error);
       render();
       return false;
     }
@@ -806,67 +695,83 @@ export function createStudio(root, api, onChange) {
     const mine = generation;
     const maxBytes = info.limits.videoBytes || 50 * 1024 * 1024;
     const maxSec = info.limits.videoSeconds || 300;
-    item.state = "uploading";
-    item.progress = 5;
-    item.statusText = "Preparing video…";
-    item.error = "";
+    item.state = "uploading"; item.progress = 5; item.statusText = "Preparing video…"; item.error = "";
     render();
     try {
       if (!item.contentType) throw new Error("Unsupported video format.");
-      if (item.size > maxBytes) throw new Error(`Video exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
-      if (!item.duration && item.url) {
-        item.duration = await probeDurationWithElement("video", item.url);
-      }
-      if (item.duration && item.duration > maxSec + 1) {
-        throw new Error(`Video exceeds ${Math.round(maxSec / 60)} minutes.`);
-      }
+      if (item.size > maxBytes) throw new Error(`Video exceeds ${Math.round(maxBytes / (1024 * 1024))} MB.`);
+      if (!item.duration && item.url) item.duration = await probeDurationWithElement("video", item.url);
+      if (item.duration && item.duration > maxSec + 1) throw new Error(`Video exceeds ${Math.round(maxSec / 60)} minutes.`);
       await uploadWithCloudinary(
         "video",
         item.file,
-        {
-          fileName: item.fileName,
-          contentType: item.contentType,
-          clientUploadId: item.clientUploadId,
-          duration: item.duration
-        },
+        { fileName: item.fileName, contentType: item.contentType, clientUploadId: item.clientUploadId, duration: item.duration },
         (st, pct, text) => {
           if (mine !== generation) return;
-          item.state = st;
-          item.progress = pct;
-          item.statusText = text || "";
+          item.state = st; item.progress = pct; item.statusText = text || "";
           renderQueueItemProgress(item.localId, st, pct, text);
         }
       );
       if (mine !== generation) return false;
-      item.state = "done";
-      item.progress = 100;
-      item.statusText = "Uploaded successfully";
-      item.error = "";
+      item.state = "done"; item.progress = 100; item.statusText = "Uploaded successfully";
       return true;
     } catch (error) {
       if (mine !== generation) return false;
-      item.state = "error";
-      item.progress = 0;
-      item.statusText = "";
-      item.error = formatUploadError(error);
+      item.state = "error"; item.progress = 0; item.statusText = ""; item.error = formatUploadError(error);
       render();
       return false;
     }
   }
 
-  function renderQueueItemProgress(localId, st, pct, text = "") {
-    const row = root.querySelector(`[data-local-id="${localId}"]`);
-    if (!row) return;
-    const bar = row.querySelector("progress");
-    const badge = row.querySelector(".media-badge");
-    if (bar) {
-      bar.hidden = false;
-      bar.value = pct;
+  async function runQueue(list, uploadFn, label, before) {
+    if (uploadingQueue) return;
+    const targets = list.filter((x) => x.state === "ready" || (x.state === "error" && x.contentType !== ""));
+    if (!targets.length) return;
+    uploadingQueue = true;
+    render();
+    let okCount = 0, failCount = 0;
+    try {
+      if (before) await before();
+      for (const item of targets) {
+        if (await uploadFn(item)) okCount++; else failCount++;
+      }
+      for (const item of list.filter((x) => x.state === "done")) revokeItem(item);
+      if (list === photoQueue) photoQueue = photoQueue.filter((x) => x.state !== "done");
+      if (list === musicQueue) musicQueue = musicQueue.filter((x) => x.state !== "done");
+      if (list === videoQueue) videoQueue = videoQueue.filter((x) => x.state !== "done");
+      await refreshQuiet();
+      say(failCount > 0 ? `${okCount} ${label} uploaded. ${failCount} failed — click Retry.` : `${okCount} ${label} saved securely.`);
+    } finally {
+      uploadingQueue = false;
+      render();
     }
-    if (badge) {
-      badge.className = `media-badge is-${st}`;
-      badge.textContent = text || (st === "verifying" ? "Saving to Cloudinary…" : st === "done" ? "Uploaded successfully" : `Uploading… ${pct}%`);
-    }
+  }
+
+  const sortPhotosLocal = (list = []) => [...list].sort((a, b) => {
+    const aHas = typeof a.order === "number" && Number.isFinite(a.order);
+    const bHas = typeof b.order === "number" && Number.isFinite(b.order);
+    if (aHas && bHas && a.order !== b.order) return a.order - b.order;
+    return (a.at ?? 0) - (b.at ?? 0);
+  });
+
+  async function saveTimeline() {
+    await call("timeline", {
+      photos: (info.photoList || []).map(({ id, at, caption }, idx) => ({ id, at, caption, order: idx }))
+    });
+    editedPhotos = false;
+  }
+
+  async function saveMusicOrder() {
+    await call("reorderMusic", { tracks: (info.musicList || []).map(({ id, title }) => ({ id, title })) });
+    editedMusic = false;
+  }
+
+  function moveItem(arr, index, step, onMove) {
+    const a = arr[index], b = arr[index + step];
+    if (!b) return;
+    arr[index] = b; arr[index + step] = a;
+    if (onMove) onMove(a, b);
+    render();
   }
 
   async function refreshQuiet() {
@@ -874,109 +779,13 @@ export function createStudio(root, api, onChange) {
     const next = await call("get");
     if (mine !== generation) return;
     info = next;
-    edited = false;
-    info.photoList = (info.photoList || []).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-    info.audioList = info.audioList || [];
+    editedPhotos = false;
+    editedMusic = false;
+    info.photoList = sortPhotosLocal(info.photoList || []);
+    info.musicList = info.musicList || [];
     info.videoList = info.videoList || [];
     render();
     updateSummaryCallback();
-  }
-
-  async function uploadAllPhotos() {
-    if (uploadingQueue) return;
-    const targets = photoQueue.filter((p) => p.state === "ready" || p.state === "error");
-    if (!targets.length) return;
-    uploadingQueue = true;
-    render();
-    let okCount = 0, failCount = 0;
-    try {
-      if (edited) await saveTimeline();
-      for (const item of targets) {
-        const ok = await uploadOnePhoto(item);
-        if (ok) okCount++; else failCount++;
-      }
-      for (const item of photoQueue.filter((p) => p.state === "done")) revokeItem(item);
-      photoQueue = photoQueue.filter((p) => p.state !== "done");
-      await refreshQuiet();
-      say(
-        failCount > 0
-          ? `${okCount} picture(s) uploaded. ${failCount} failed — click Retry on the failed item(s).`
-          : `${okCount} picture(s) saved securely.`
-      );
-    } finally {
-      uploadingQueue = false;
-      render();
-    }
-  }
-
-  async function uploadAllAudio() {
-    if (uploadingQueue) return;
-    const targets = audioQueue.filter((a) => a.state === "ready" || a.state === "error");
-    if (!targets.length) return;
-    uploadingQueue = true;
-    render();
-    let okCount = 0, failCount = 0;
-    try {
-      for (const item of targets) {
-        const ok = await uploadOneAudio(item);
-        if (ok) okCount++; else failCount++;
-      }
-      for (const item of audioQueue.filter((a) => a.state === "done")) revokeItem(item);
-      audioQueue = audioQueue.filter((a) => a.state !== "done");
-      await refreshQuiet();
-      say(
-        failCount > 0
-          ? `${okCount} audio file(s) uploaded. ${failCount} failed — click Retry on the failed item(s).`
-          : `${okCount} audio file(s) saved securely.`
-      );
-    } finally {
-      uploadingQueue = false;
-      render();
-    }
-  }
-
-  async function uploadAllVideos() {
-    if (uploadingQueue) return;
-    const targets = videoQueue.filter((v) => v.state === "ready" || (v.state === "error" && v.contentType));
-    if (!targets.length) return;
-    uploadingQueue = true;
-    render();
-    let okCount = 0, failCount = 0;
-    try {
-      for (const item of targets) {
-        const ok = await uploadOneVideo(item);
-        if (ok) okCount++; else failCount++;
-      }
-      for (const item of videoQueue.filter((v) => v.state === "done")) revokeItem(item);
-      videoQueue = videoQueue.filter((v) => v.state !== "done");
-      await refreshQuiet();
-      say(
-        failCount > 0
-          ? `${okCount} video(s) uploaded. ${failCount} failed — click Retry on the failed item(s).`
-          : `${okCount} video(s) saved securely.`
-      );
-    } finally {
-      uploadingQueue = false;
-      render();
-    }
-  }
-
-  async function saveTimeline() {
-    await call("timeline", {
-      photos: info.photoList.map(({ id, at, caption }) => ({ id, at, caption }))
-    });
-    edited = false;
-  }
-
-  function movePhoto(index, step) {
-    const a = info.photoList[index], b = info.photoList[index + step];
-    if (!b) return;
-    [a.at, b.at] = [b.at, a.at];
-    info.photoList[index] = b;
-    info.photoList[index + step] = a;
-    edited = true;
-    render();
-    say("Order changed. Save picture details to apply.");
   }
 
   function previewMessage() {
@@ -989,7 +798,7 @@ export function createStudio(root, api, onChange) {
     );
     player = createPlayer(box, async () => {
       const fresh = await call("get");
-      const local = new Map(info.photoList.map((p) => [p.id, p]));
+      const local = new Map((info.photoList || []).map((p) => [p.id, p]));
       return {
         ...fresh.player,
         photos: (fresh.player?.photos || [])
@@ -1004,17 +813,93 @@ export function createStudio(root, api, onChange) {
     { className: "media-picker" },
     el("span", { textContent: label }),
     el("input", {
-      type: "file",
-      accept,
-      multiple,
-      disabled,
-      onchange: (e) => {
-        const files = [...e.target.files];
-        e.target.value = "";
-        if (files.length) onFiles(files);
-      }
+      type: "file", accept, multiple, disabled,
+      onchange: (e) => { const files = [...e.target.files]; e.target.value = ""; if (files.length) onFiles(files); }
     })
   );
+
+  function renderSingleAudioSection({ num, title, sub, kind, item, removeAction, maxLabel, recordBtn = false }) {
+    const section = el("section", { className: "media-section" });
+    section.append(
+      el("div", { className: "media-section-head" },
+        el("h2", { textContent: `${num}. ${title}` }),
+        el("p", { className: "media-sub", textContent: sub })
+      )
+    );
+
+    if (recordBtn) {
+      const rRow = el("div", { className: "row" });
+      if (recorder) {
+        rRow.append(btn("Stop recording", () => stopRecording(""), "gold"));
+      } else {
+        rRow.append(btn(item ? "Re-record voice message" : "Record voice message", () => recordVoiceMessage(), "", uploadingQueue));
+      }
+      section.append(rRow);
+    }
+
+    if (!recorder) {
+      section.append(
+        picker(
+          item ? `Replace ${title.toLowerCase()} (${maxLabel})` : `Choose ${title.toLowerCase()} (${maxLabel})`,
+          "audio/*,.mp3,.wav,.m4a,.mp4,.ogg,.opus,.webm,.aac,.flac",
+          false,
+          (files) => uploadSingleAudio(kind, title, files[0]),
+          uploadingQueue
+        )
+      );
+    }
+
+    if (singleUpload && singleUpload.kind === kind) {
+      const pBox = el("div", { className: `media-item is-${singleUpload.state}` });
+      pBox.dataset.singleProgress = kind;
+      pBox.append(
+        el("div", { className: "media-item-body" },
+          el("strong", { className: "media-name", textContent: singleUpload.fileName }),
+          el("span", { className: `media-badge is-${singleUpload.state}`, textContent: singleUpload.text || (singleUpload.state === "error" ? "Upload failed" : "Uploading…") }),
+          el("progress", { max: 100, value: singleUpload.progress, hidden: singleUpload.state === "error" }),
+          ...(singleUpload.error ? [el("p", { className: "media-error", textContent: singleUpload.error })] : [])
+        )
+      );
+      section.append(pBox);
+    }
+
+    if (item) {
+      section.append(
+        el("div", { className: "media-saved-card" },
+          el("div", { className: "media-saved-meta" },
+            el("strong", { className: "media-name", textContent: item.fileName || title }),
+            el("span", {
+              className: "media-meta",
+              textContent: [shortMime(item.contentType || item.mimeType), item.durationKnown === false ? "" : formatDuration(item.duration), formatBytes(item.size)].filter(Boolean).join(" • ")
+            }),
+            el("span", { className: `media-badge ${item.legacyMissing ? "is-error" : "is-done"}`, textContent: item.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
+          ),
+          ...(item.url
+            ? [el("audio", { controls: true, preload: "metadata", src: item.url })]
+            : [el("p", { className: "media-error", textContent: "Older storage item — replace to migrate to Cloudinary." })]),
+          el("div", { className: "row" },
+            btn("Remove", async () => {
+              if (uploadingQueue) return;
+              if (await askConfirm(`Remove "${item.fileName || title}"?`, "Remove")) {
+                uploadingQueue = true;
+                try {
+                  await call(removeAction);
+                  await refreshQuiet();
+                  say(`${title} removed.`);
+                } catch (err) {
+                  say(`Not removed. ${err.message}`);
+                } finally {
+                  uploadingQueue = false;
+                  render();
+                }
+              }
+            }, "", uploadingQueue)
+          )
+        )
+      );
+    }
+    return section;
+  }
 
   function render() {
     player?.destroy();
@@ -1022,423 +907,252 @@ export function createStudio(root, api, onChange) {
     if (!info) return;
 
     const maxPhotos = info.limits.photos || 12;
-    const maxAudio = info.limits.audioFiles || 6;
+    const maxMusic = info.limits.musicTracks || 6;
     const maxVideos = info.limits.videos || 4;
     const maxVideoMb = Math.round((info.limits.videoBytes || 50 * 1024 * 1024) / (1024 * 1024));
+    const savedMusic = info.musicList || [];
     const savedPhotos = info.photoList || [];
-    const savedAudio = info.audioList || [];
     const savedVideos = info.videoList || [];
+    const pendingMusic = musicQueue.filter((m) => m.state !== "done");
     const pendingPhotos = photoQueue.filter((p) => p.state !== "done");
-    const pendingAudio = audioQueue.filter((a) => a.state !== "done");
     const pendingVideos = videoQueue.filter((v) => v.state !== "done");
 
-    // ─── SECTION A: PICTURES ───
+    const welcomeSection = renderSingleAudioSection({
+      num: 1, title: "Welcome Audio", kind: "welcomeAudio", item: info.welcomeAudio, removeAction: "removeWelcomeAudio",
+      maxLabel: "max 20 MB, up to 10 min",
+      sub: "Plays first in Stage 1 when she opens her link. If you don’t upload one here, the built-in voice plays the Hausa welcome message."
+    });
+
+    const ringtoneSection = renderSingleAudioSection({
+      num: 2, title: "Incoming Call Ringtone", kind: "ringtone", item: info.ringtone, removeAction: "removeRingtone",
+      maxLabel: "max 10 MB, up to 90 sec",
+      sub: "Separate ringtone that loops in Stage 2 during the incoming call until she answers or declines."
+    });
+
+    const voiceSection = renderSingleAudioSection({
+      num: 3, title: "Personal Voice Message", kind: "audio", item: info.voiceMessage, removeAction: "removeAudio",
+      maxLabel: "max 20 MB, up to 10 min", recordBtn: true,
+      sub: "Your actual recorded voice played in Stage 4 right after the AI conversation — never replaced by AI voice."
+    });
+
+    // ─── 4. MUSIC TRACKS ───
+    const musicSection = el("section", { className: "media-section" });
+    musicSection.append(
+      el("div", { className: "media-section-head" },
+        el("h2", { textContent: `4. Music Tracks (${savedMusic.length} of ${maxMusic})` }),
+        el("p", { className: "media-sub", textContent: "Songs played in Stage 5 and softly continuing behind your photos in Stage 6. Separate from your personal voice message." })
+      )
+    );
+    if (savedMusic.length + pendingMusic.length < maxMusic) {
+      musicSection.append(
+        picker("Choose music tracks (you can select multiple)", "audio/*,.mp3,.wav,.m4a,.mp4,.ogg,.opus,.webm,.aac,.flac", true, (files) => queueMusicFiles(files), uploadingQueue)
+      );
+    }
+    if (pendingMusic.length > 0) {
+      const mQueue = el("div", { className: "media-queue" }, el("h3", { textContent: `Ready to save (${pendingMusic.length})` }));
+      for (const item of pendingMusic) {
+        const card = el("div", { className: `media-item is-${item.state}` });
+        card.dataset.localId = item.localId;
+        card.append(el("div", { className: "media-item-body" },
+          el("strong", { className: "media-name", textContent: item.fileName }),
+          el("input", { value: item.title, maxLength: 80, placeholder: "Track title", oninput: (e) => { item.title = e.target.value; } }),
+          el("span", { className: "media-meta", textContent: [shortMime(item.contentType), formatDuration(item.duration), formatBytes(item.size)].filter(Boolean).join(" • ") }),
+          ...(item.url ? [el("audio", { controls: true, preload: "metadata", src: item.url })] : []),
+          el("span", { className: `media-badge is-${item.state}`, textContent: statusLabel(item) }),
+          el("progress", { max: 100, value: item.progress, hidden: item.state === "ready" || item.state === "error" }),
+          ...(item.error ? [el("p", { className: "media-error", textContent: item.error })] : []),
+          el("div", { className: "row" },
+            ...(item.state === "error" && item.contentType ? [btn("Retry", async () => {
+              if (uploadingQueue) return;
+              uploadingQueue = true;
+              const ok = await uploadOneMusic(item);
+              if (ok) { revokeItem(item); musicQueue = musicQueue.filter((m) => m !== item); await refreshQuiet(); say(`Uploaded "${item.title}".`); }
+              uploadingQueue = false; render();
+            }, "gold", uploadingQueue)] : []),
+            btn("Remove", () => { if (item.state === "uploading" || item.state === "verifying") return; revokeItem(item); musicQueue = musicQueue.filter((m) => m !== item); render(); }, "", item.state === "uploading" || item.state === "verifying")
+          )
+        ));
+        mQueue.append(card);
+      }
+      const uploadable = pendingMusic.filter((m) => m.state === "ready" || (m.state === "error" && m.contentType)).length;
+      if (uploadable > 0) mQueue.append(btn(uploadingQueue ? "Uploading tracks…" : `Upload ${uploadable} track${uploadable > 1 ? "s" : ""}`, () => runQueue(musicQueue, uploadOneMusic, "track(s)"), "gold media-primary-btn", uploadingQueue));
+      musicSection.append(mQueue);
+    }
+    if (savedMusic.length > 0) {
+      const mList = el("div", { className: "media-saved-list" }, el("h3", { textContent: `Saved music tracks (${savedMusic.length})` }));
+      savedMusic.forEach((track, idx) => {
+        mList.append(el("div", { className: "media-saved-card" },
+          el("div", { className: "media-saved-meta" },
+            el("strong", { className: "media-name", textContent: `${idx + 1}. ${track.title || track.fileName}` }),
+            el("span", { className: "media-meta", textContent: [shortMime(track.contentType || track.mimeType), track.durationKnown === false ? "" : formatDuration(track.duration), formatBytes(track.size)].filter(Boolean).join(" • ") }),
+            el("span", { className: `media-badge ${track.legacyMissing ? "is-error" : "is-done"}`, textContent: track.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
+          ),
+          el("label", { textContent: "Track title" }, el("input", { value: track.title || track.fileName || "", maxLength: 80, oninput: (e) => { track.title = e.target.value; editedMusic = true; } })),
+          ...(track.url ? [el("audio", { controls: true, preload: "metadata", src: track.url })] : [el("p", { className: "media-error", textContent: "Older storage item — remove and re-upload." })]),
+          el("div", { className: "row" },
+            btn("↑ Earlier", () => { moveItem(info.musicList, idx, -1); editedMusic = true; say("Music order changed. Save music order to apply."); }, "", uploadingQueue || idx === 0),
+            btn("↓ Later", () => { moveItem(info.musicList, idx, 1); editedMusic = true; say("Music order changed. Save music order to apply."); }, "", uploadingQueue || idx === savedMusic.length - 1),
+            btn("Remove", async () => {
+              if (uploadingQueue) return;
+              if (await askConfirm(`Remove "${track.title || track.fileName}"?`, "Remove")) {
+                uploadingQueue = true;
+                try { if (editedMusic) await saveMusicOrder(); await call("removeMusic", { trackId: track.id }); await refreshQuiet(); say("Track removed."); }
+                catch (err) { say(`Not removed. ${err.message}`); }
+                finally { uploadingQueue = false; render(); }
+              }
+            }, "", uploadingQueue)
+          )
+        ));
+      });
+      mList.append(btn("Save music order & titles", async () => {
+        if (uploadingQueue) return;
+        uploadingQueue = true;
+        try { await saveMusicOrder(); await refreshQuiet(); say("Music order and titles saved."); }
+        catch (err) { say(`Not saved. ${err.message}`); }
+        finally { uploadingQueue = false; render(); }
+      }, "gold", uploadingQueue));
+      musicSection.append(mList);
+    }
+
+    // ─── 5. PHOTOGRAPHS ───
     const picturesSection = el("section", { className: "media-section" });
     picturesSection.append(
       el("div", { className: "media-section-head" },
-        el("h2", { textContent: `A. Pictures (${savedPhotos.length} of ${maxPhotos})` }),
-        el("p", { className: "media-sub", textContent: "Select multiple JPEG, JPG, PNG, or WebP images (resized automatically to max 2 MB each)." })
+        el("h2", { textContent: `5. Photographs (${savedPhotos.length} of ${maxPhotos})` }),
+        el("p", { className: "media-sub", textContent: "Shown one at a time in Stage 6 with smooth transitions, swipe navigation, and your final romantic message (resized to max 2 MB each)." })
       )
     );
-
     if (savedPhotos.length + pendingPhotos.length < maxPhotos) {
-      picturesSection.append(
-        picker(
-          "Choose pictures (you can select multiple)",
-          "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp",
-          true,
-          (files) => queuePhotoFiles(files),
-          uploadingQueue
-        )
-      );
+      picturesSection.append(picker("Choose pictures (you can select multiple)", "image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp", true, (files) => queuePhotoFiles(files), uploadingQueue));
     }
-
     if (pendingPhotos.length > 0) {
-      const qBox = el("div", { className: "media-queue" },
-        el("h3", { textContent: `Ready to save (${pendingPhotos.length})` })
-      );
+      const qBox = el("div", { className: "media-queue" }, el("h3", { textContent: `Ready to save (${pendingPhotos.length})` }));
       for (const item of pendingPhotos) {
         const card = el("div", { className: `media-item is-${item.state}` });
         card.dataset.localId = item.localId;
         if (item.url) card.append(el("img", { src: item.url, alt: item.fileName, className: "media-thumb" }));
-        const body = el("div", { className: "media-item-body" },
+        card.append(el("div", { className: "media-item-body" },
           el("strong", { className: "media-name", textContent: item.fileName }),
           el("span", { className: "media-meta", textContent: `${formatBytes(item.size)} ${item.replaceId ? "• Replaces existing" : ""}`.trim() }),
           el("span", { className: `media-badge is-${item.state}`, textContent: statusLabel(item) }),
           el("progress", { max: 100, value: item.progress, hidden: item.state === "ready" || item.state === "error" }),
           ...(item.error ? [el("p", { className: "media-error", textContent: item.error })] : []),
           el("div", { className: "row" },
-            ...(item.state === "error"
-              ? [btn("Retry", async () => {
-                  if (uploadingQueue) return;
-                  uploadingQueue = true;
-                  const ok = await uploadOnePhoto(item);
-                  if (ok) {
-                    revokeItem(item);
-                    photoQueue = photoQueue.filter((p) => p !== item);
-                    await refreshQuiet();
-                    say(`Uploaded "${item.fileName}".`);
-                  }
-                  uploadingQueue = false;
-                  render();
-                }, "gold", uploadingQueue)]
-              : []),
-            btn("Remove", () => {
-              if (item.state === "uploading" || item.state === "verifying") return;
-              revokeItem(item);
-              photoQueue = photoQueue.filter((p) => p !== item);
-              render();
-            }, "", item.state === "uploading" || item.state === "verifying")
+            ...(item.state === "error" ? [btn("Retry", async () => {
+              if (uploadingQueue) return;
+              uploadingQueue = true;
+              const ok = await uploadOnePhoto(item);
+              if (ok) { revokeItem(item); photoQueue = photoQueue.filter((p) => p !== item); await refreshQuiet(); say(`Uploaded "${item.fileName}".`); }
+              uploadingQueue = false; render();
+            }, "gold", uploadingQueue)] : []),
+            btn("Remove", () => { if (item.state === "uploading" || item.state === "verifying") return; revokeItem(item); photoQueue = photoQueue.filter((p) => p !== item); render(); }, "", item.state === "uploading" || item.state === "verifying")
           )
-        );
-        card.append(body);
+        ));
         qBox.append(card);
       }
       const uploadableCount = pendingPhotos.filter((p) => p.state === "ready" || p.state === "error").length;
-      if (uploadableCount > 0) {
-        qBox.append(
-          btn(
-            uploadingQueue ? "Uploading pictures…" : `Upload ${uploadableCount} picture${uploadableCount > 1 ? "s" : ""}`,
-            uploadAllPhotos,
-            "gold media-primary-btn",
-            uploadingQueue
-          )
-        );
-      }
+      if (uploadableCount > 0) qBox.append(btn(uploadingQueue ? "Uploading pictures…" : `Upload ${uploadableCount} picture${uploadableCount > 1 ? "s" : ""}`, () => runQueue(photoQueue, uploadOnePhoto, "picture(s)", () => editedPhotos ? saveTimeline() : null), "gold media-primary-btn", uploadingQueue));
       picturesSection.append(qBox);
     }
-
     if (savedPhotos.length > 0) {
-      const savedGrid = el("div", { className: "media-saved-list" },
-        el("h3", { textContent: `Saved pictures (${savedPhotos.length})` })
-      );
+      const savedGrid = el("div", { className: "media-saved-list" }, el("h3", { textContent: `Saved pictures (${savedPhotos.length})` }));
       savedPhotos.forEach((photo, i) => {
-        const card = el("div", { className: "photo-row media-saved-card" },
-          ...(photo.url
-            ? [el("img", { src: photo.url, alt: photo.fileName || `Photo ${i + 1}` })]
-            : [el("p", { className: "media-error", textContent: "Older storage item — replace to migrate to Cloudinary." })]),
+        savedGrid.append(el("div", { className: "photo-row media-saved-card" },
+          ...(photo.url ? [el("img", { src: photo.url, alt: photo.fileName || `Photo ${i + 1}` })] : [el("p", { className: "media-error", textContent: "Older storage item — replace to migrate to Cloudinary." })]),
           el("div", { className: "media-saved-meta" },
-            el("strong", { className: "media-name", textContent: photo.fileName || `Photo ${i + 1}` }),
+            el("strong", { className: "media-name", textContent: `${i + 1}. ${photo.fileName || `Photo ${i + 1}`}` }),
             el("span", { className: "media-meta", textContent: [shortMime(photo.contentType || photo.mimeType), formatBytes(photo.size)].filter(Boolean).join(" • ") }),
             el("span", { className: `media-badge ${photo.legacyMissing ? "is-error" : "is-done"}`, textContent: photo.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
           ),
-          el("label", { textContent: "Caption" },
-            el("input", {
-              value: photo.caption || "",
-              maxLength: info.limits.caption,
-              oninput: (e) => { photo.caption = e.target.value; edited = true; }
-            })
-          ),
-          el("label", { textContent: "Show at (seconds)" },
-            el("input", {
-              type: "number",
-              min: 0,
-              max: info.audio?.duration ?? info.limits.seconds,
-              step: 0.5,
-              value: photo.at ?? 0,
-              oninput: (e) => { photo.at = Number(e.target.value); edited = true; }
-            })
-          ),
+          el("label", { textContent: "Caption" }, el("input", { value: photo.caption || "", maxLength: info.limits.caption, oninput: (e) => { photo.caption = e.target.value; editedPhotos = true; } })),
           el("div", { className: "row" },
-            btn("↑ Earlier", () => movePhoto(i, -1), "", uploadingQueue || i === 0),
-            btn("↓ Later", () => movePhoto(i, 1), "", uploadingQueue || i === savedPhotos.length - 1),
+            btn("↑ Earlier", () => { moveItem(info.photoList, i, -1, (a, b) => { [a.at, b.at] = [b.at, a.at]; }); editedPhotos = true; say("Order changed. Save picture details to apply."); }, "", uploadingQueue || i === 0),
+            btn("↓ Later", () => { moveItem(info.photoList, i, 1, (a, b) => { [a.at, b.at] = [b.at, a.at]; }); editedPhotos = true; say("Order changed. Save picture details to apply."); }, "", uploadingQueue || i === savedPhotos.length - 1),
             btn("Remove", async () => {
               if (uploadingQueue) return;
               if (await askConfirm(`Remove "${photo.fileName || `Photo ${i + 1}`}"?`, "Remove")) {
                 uploadingQueue = true;
-                try {
-                  if (edited) await saveTimeline();
-                  await call("removePhoto", { photoId: photo.id });
-                  await refreshQuiet();
-                  say("Picture removed.");
-                } catch (err) {
-                  say(`Not removed. ${err.message}`);
-                } finally {
-                  uploadingQueue = false;
-                  render();
-                }
+                try { if (editedPhotos) await saveTimeline(); await call("removePhoto", { photoId: photo.id }); await refreshQuiet(); say("Picture removed."); }
+                catch (err) { say(`Not removed. ${err.message}`); }
+                finally { uploadingQueue = false; render(); }
               }
             }, "", uploadingQueue)
           ),
           picker("Replace picture", "image/jpeg,image/png,image/webp", false, (f) => queuePhotoFiles(f.slice(0, 1), photo.id), uploadingQueue)
-        );
-        savedGrid.append(card);
+        ));
       });
-      savedGrid.append(
-        btn("Save picture captions & order", async () => {
-          if (uploadingQueue) return;
-          uploadingQueue = true;
-          try {
-            await saveTimeline();
-            await refreshQuiet();
-            say("Picture changes saved.");
-          } catch (err) {
-            say(`Not saved. ${err.message}`);
-          } finally {
-            uploadingQueue = false;
-            render();
-          }
-        }, "gold", uploadingQueue)
-      );
+      savedGrid.append(btn("Save picture captions & order", async () => {
+        if (uploadingQueue) return;
+        uploadingQueue = true;
+        try { await saveTimeline(); await refreshQuiet(); say("Picture changes saved."); }
+        catch (err) { say(`Not saved. ${err.message}`); }
+        finally { uploadingQueue = false; render(); }
+      }, "gold", uploadingQueue));
       picturesSection.append(savedGrid);
     }
 
-    // ─── SECTION B: MUSIC AND AUDIO ───
-    const audioSection = el("section", { className: "media-section" });
-    audioSection.append(
-      el("div", { className: "media-section-head" },
-        el("h2", { textContent: `B. Music and Audio (${savedAudio.length} of ${maxAudio})` }),
-        el("p", { className: "media-sub", textContent: "Upload multiple MP3, WAV, M4A, OGG, WebM, AAC, or FLAC files (max 20 MB each). Each file is saved separately and never overwrites previous tracks." })
-      )
-    );
-
-    const actionRow = el("div", { className: "row" });
-    if (recorder) {
-      actionRow.append(btn("Stop recording", () => stopRecording(""), "gold"));
-    } else if (savedAudio.length + pendingAudio.length < maxAudio) {
-      actionRow.append(btn("Record voice message", () => record(), "", uploadingQueue));
-    }
-    audioSection.append(actionRow);
-
-    if (savedAudio.length + pendingAudio.length < maxAudio && !recorder) {
-      audioSection.append(
-        picker(
-          "Choose music / audio files (you can select multiple)",
-          "audio/*,.mp3,.wav,.m4a,.mp4,.ogg,.opus,.webm,.aac,.flac",
-          true,
-          (files) => queueAudioFiles(files),
-          uploadingQueue
-        )
-      );
-    }
-
-    if (pendingAudio.length > 0) {
-      const aQueueBox = el("div", { className: "media-queue" },
-        el("h3", { textContent: `Ready to save (${pendingAudio.length})` })
-      );
-      for (const item of pendingAudio) {
-        const card = el("div", { className: `media-item is-${item.state}` });
-        card.dataset.localId = item.localId;
-        const body = el("div", { className: "media-item-body" },
-          el("strong", { className: "media-name", textContent: item.fileName }),
-          el("span", {
-            className: "media-meta",
-            textContent: [shortMime(item.contentType), formatDuration(item.duration), formatBytes(item.size)].filter(Boolean).join(" • ")
-          }),
-          ...(item.url ? [el("audio", { controls: true, preload: "metadata", src: item.url })] : []),
-          el("span", { className: `media-badge is-${item.state}`, textContent: statusLabel(item) }),
-          el("progress", { max: 100, value: item.progress, hidden: item.state === "ready" || item.state === "error" }),
-          ...(item.error ? [el("p", { className: "media-error", textContent: item.error })] : []),
-          el("div", { className: "row" },
-            ...(item.state === "error" && item.contentType
-              ? [btn("Retry", async () => {
-                  if (uploadingQueue) return;
-                  uploadingQueue = true;
-                  const ok = await uploadOneAudio(item);
-                  if (ok) {
-                    revokeItem(item);
-                    audioQueue = audioQueue.filter((a) => a !== item);
-                    await refreshQuiet();
-                    say(`Uploaded "${item.fileName}".`);
-                  }
-                  uploadingQueue = false;
-                  render();
-                }, "gold", uploadingQueue)]
-              : []),
-            btn("Remove", () => {
-              if (item.state === "uploading" || item.state === "verifying") return;
-              revokeItem(item);
-              audioQueue = audioQueue.filter((a) => a !== item);
-              render();
-            }, "", item.state === "uploading" || item.state === "verifying")
-          )
-        );
-        card.append(body);
-        aQueueBox.append(card);
-      }
-      const uploadableAudio = pendingAudio.filter((a) => a.state === "ready" || (a.state === "error" && a.contentType)).length;
-      if (uploadableAudio > 0) {
-        aQueueBox.append(
-          btn(
-            uploadingQueue ? "Uploading audio…" : `Upload ${uploadableAudio} audio file${uploadableAudio > 1 ? "s" : ""}`,
-            uploadAllAudio,
-            "gold media-primary-btn",
-            uploadingQueue
-          )
-        );
-      }
-      audioSection.append(aQueueBox);
-    }
-
-    if (savedAudio.length > 0) {
-      const savedList = el("div", { className: "media-saved-list" },
-        el("h3", { textContent: `Saved music & audio (${savedAudio.length})` })
-      );
-      savedAudio.forEach((track, idx) => {
-        const card = el("div", { className: "media-saved-card" },
-          el("div", { className: "media-saved-meta" },
-            el("strong", {
-              className: "media-name",
-              textContent: `${idx + 1}. ${track.fileName || `Audio ${idx + 1}`}`
-            }),
-            el("span", {
-              className: "media-meta",
-              textContent: [
-                idx === 0 ? "Primary track" : `Track ${idx + 1}`,
-                shortMime(track.contentType || track.mimeType),
-                track.durationKnown === false ? "" : formatDuration(track.duration),
-                formatBytes(track.size)
-              ].filter(Boolean).join(" • ")
-            }),
-            el("span", { className: `media-badge ${track.legacyMissing ? "is-error" : "is-done"}`, textContent: track.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
-          ),
-          ...(track.url
-            ? [el("audio", { controls: true, preload: "metadata", src: track.url })]
-            : [el("p", { className: "media-error", textContent: "Older storage item — remove and re-upload to migrate to Cloudinary." })]),
-          el("div", { className: "row" },
-            btn("Remove", async () => {
-              if (uploadingQueue) return;
-              if (await askConfirm(`Remove "${track.fileName || `Audio ${idx + 1}`}"?`, "Remove")) {
-                uploadingQueue = true;
-                try {
-                  await call("removeAudio", { audioId: track.id });
-                  await refreshQuiet();
-                  say("Audio file removed.");
-                } catch (err) {
-                  say(`Not removed. ${err.message}`);
-                } finally {
-                  uploadingQueue = false;
-                  render();
-                }
-              }
-            }, "", uploadingQueue)
-          )
-        );
-        savedList.append(card);
-      });
-      audioSection.append(savedList);
-    }
-
-    // ─── SECTION C: VIDEOS ───
+    // ─── 6. VIDEOS (OPTIONAL) ───
     const videoSection = el("section", { className: "media-section" });
     videoSection.append(
       el("div", { className: "media-section-head" },
-        el("h2", { textContent: `C. Videos (${savedVideos.length} of ${maxVideos})` }),
-        el("p", { className: "media-sub", textContent: `Upload MP4, WebM, MOV, or OGG videos (max ${maxVideoMb} MB each, up to 5 minutes). Videos are stored privately and streamed securely to your recipient.` })
+        el("h2", { textContent: `6. Videos (optional) (${savedVideos.length} of ${maxVideos})` }),
+        el("p", { className: "media-sub", textContent: `Optional MP4, WebM, MOV, or OGG videos (max ${maxVideoMb} MB each, up to 5 min).` })
       )
     );
-
     if (savedVideos.length + pendingVideos.length < maxVideos) {
-      videoSection.append(
-        picker(
-          "Choose video files (you can select multiple)",
-          "video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.webm,.mov,.ogv",
-          true,
-          (files) => queueVideoFiles(files),
-          uploadingQueue
-        )
-      );
+      videoSection.append(picker("Choose video files (you can select multiple)", "video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.webm,.mov,.ogv", true, (files) => queueVideoFiles(files), uploadingQueue));
     }
-
     if (pendingVideos.length > 0) {
-      const vQueueBox = el("div", { className: "media-queue" },
-        el("h3", { textContent: `Ready to save (${pendingVideos.length})` })
-      );
+      const vQueueBox = el("div", { className: "media-queue" }, el("h3", { textContent: `Ready to save (${pendingVideos.length})` }));
       for (const item of pendingVideos) {
         const card = el("div", { className: `media-item is-${item.state}` });
         card.dataset.localId = item.localId;
-        const body = el("div", { className: "media-item-body" },
+        card.append(el("div", { className: "media-item-body" },
           el("strong", { className: "media-name", textContent: item.fileName }),
-          el("span", {
-            className: "media-meta",
-            textContent: [shortMime(item.contentType), formatDuration(item.duration), formatBytes(item.size)].filter(Boolean).join(" • ")
-          }),
+          el("span", { className: "media-meta", textContent: [shortMime(item.contentType), formatDuration(item.duration), formatBytes(item.size)].filter(Boolean).join(" • ") }),
           ...(item.url ? [el("video", { controls: true, preload: "metadata", playsInline: true, src: item.url, className: "media-video-preview" })] : []),
           el("span", { className: `media-badge is-${item.state}`, textContent: statusLabel(item) }),
           el("progress", { max: 100, value: item.progress, hidden: item.state === "ready" || item.state === "error" }),
           ...(item.error ? [el("p", { className: "media-error", textContent: item.error })] : []),
           el("div", { className: "row" },
-            ...(item.state === "error" && item.contentType
-              ? [btn("Retry", async () => {
-                  if (uploadingQueue) return;
-                  uploadingQueue = true;
-                  const ok = await uploadOneVideo(item);
-                  if (ok) {
-                    revokeItem(item);
-                    videoQueue = videoQueue.filter((v) => v !== item);
-                    await refreshQuiet();
-                    say(`Uploaded "${item.fileName}".`);
-                  }
-                  uploadingQueue = false;
-                  render();
-                }, "gold", uploadingQueue)]
-              : []),
-            btn("Remove", () => {
-              if (item.state === "uploading" || item.state === "verifying") return;
-              revokeItem(item);
-              videoQueue = videoQueue.filter((v) => v !== item);
-              render();
-            }, "", item.state === "uploading" || item.state === "verifying")
+            ...(item.state === "error" && item.contentType ? [btn("Retry", async () => {
+              if (uploadingQueue) return;
+              uploadingQueue = true;
+              const ok = await uploadOneVideo(item);
+              if (ok) { revokeItem(item); videoQueue = videoQueue.filter((v) => v !== item); await refreshQuiet(); say(`Uploaded "${item.fileName}".`); }
+              uploadingQueue = false; render();
+            }, "gold", uploadingQueue)] : []),
+            btn("Remove", () => { if (item.state === "uploading" || item.state === "verifying") return; revokeItem(item); videoQueue = videoQueue.filter((v) => v !== item); render(); }, "", item.state === "uploading" || item.state === "verifying")
           )
-        );
-        card.append(body);
+        ));
         vQueueBox.append(card);
       }
       const uploadableVideos = pendingVideos.filter((v) => v.state === "ready" || (v.state === "error" && v.contentType)).length;
-      if (uploadableVideos > 0) {
-        vQueueBox.append(
-          btn(
-            uploadingQueue ? "Uploading videos…" : `Upload ${uploadableVideos} video${uploadableVideos > 1 ? "s" : ""}`,
-            uploadAllVideos,
-            "gold media-primary-btn",
-            uploadingQueue
-          )
-        );
-      }
+      if (uploadableVideos > 0) vQueueBox.append(btn(uploadingQueue ? "Uploading videos…" : `Upload ${uploadableVideos} video${uploadableVideos > 1 ? "s" : ""}`, () => runQueue(videoQueue, uploadOneVideo, "video(s)"), "gold media-primary-btn", uploadingQueue));
       videoSection.append(vQueueBox);
     }
-
     if (savedVideos.length > 0) {
-      const savedVList = el("div", { className: "media-saved-list" },
-        el("h3", { textContent: `Saved videos (${savedVideos.length})` })
-      );
+      const savedVList = el("div", { className: "media-saved-list" }, el("h3", { textContent: `Saved videos (${savedVideos.length})` }));
       savedVideos.forEach((video, idx) => {
-        const card = el("div", { className: "media-saved-card" },
+        savedVList.append(el("div", { className: "media-saved-card" },
           el("div", { className: "media-saved-meta" },
             el("strong", { className: "media-name", textContent: `${idx + 1}. ${video.fileName || `Video ${idx + 1}`}` }),
-            el("span", {
-              className: "media-meta",
-              textContent: [
-                shortMime(video.contentType || video.mimeType),
-                video.durationKnown === false ? "" : formatDuration(video.duration),
-                formatBytes(video.size)
-              ].filter(Boolean).join(" • ")
-            }),
+            el("span", { className: "media-meta", textContent: [shortMime(video.contentType || video.mimeType), video.durationKnown === false ? "" : formatDuration(video.duration), formatBytes(video.size)].filter(Boolean).join(" • ") }),
             el("span", { className: `media-badge ${video.legacyMissing ? "is-error" : "is-done"}`, textContent: video.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
           ),
-          ...(video.url
-            ? [el("video", { controls: true, preload: "metadata", playsInline: true, src: video.url, className: "media-video-preview" })]
-            : [el("p", { className: "media-error", textContent: "Video unavailable — remove and re-upload." })]),
+          ...(video.url ? [el("video", { controls: true, preload: "metadata", playsInline: true, src: video.url, className: "media-video-preview" })] : [el("p", { className: "media-error", textContent: "Video unavailable — remove and re-upload." })]),
           el("div", { className: "row" },
             btn("Remove", async () => {
               if (uploadingQueue) return;
               if (await askConfirm(`Remove "${video.fileName || `Video ${idx + 1}`}"?`, "Remove")) {
                 uploadingQueue = true;
-                try {
-                  await call("removeVideo", { videoId: video.id });
-                  await refreshQuiet();
-                  say("Video removed.");
-                } catch (err) {
-                  say(`Not removed. ${err.message}`);
-                } finally {
-                  uploadingQueue = false;
-                  render();
-                }
+                try { await call("removeVideo", { videoId: video.id }); await refreshQuiet(); say("Video removed."); }
+                catch (err) { say(`Not removed. ${err.message}`); }
+                finally { uploadingQueue = false; render(); }
               }
             }, "", uploadingQueue)
           )
-        );
-        savedVList.append(card);
+        ));
       });
       videoSection.append(savedVList);
     }
@@ -1446,10 +1160,13 @@ export function createStudio(root, api, onChange) {
     root.replaceChildren(
       el("h1", { textContent: "My Message" }),
       statusEl,
+      welcomeSection,
+      ringtoneSection,
+      voiceSection,
+      musicSection,
       picturesSection,
-      audioSection,
       videoSection,
-      ...((savedAudio.length > 0 || savedVideos.length > 0) ? [btn("Preview message & media", previewMessage)] : []),
+      ...((info.voiceMessage || savedMusic.length > 0 || savedVideos.length > 0) ? [btn("Preview message & media", previewMessage)] : []),
       el("div", { id: "previewSlot" })
     );
   }
@@ -1459,9 +1176,10 @@ export function createStudio(root, api, onChange) {
     const next = await call("get");
     if (mine !== generation) return;
     info = next;
-    edited = false;
-    info.photoList = (info.photoList || []).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-    info.audioList = info.audioList || [];
+    editedPhotos = false;
+    editedMusic = false;
+    info.photoList = sortPhotosLocal(info.photoList || []);
+    info.musicList = info.musicList || [];
     info.videoList = info.videoList || [];
     render();
     updateSummaryCallback();
@@ -1471,20 +1189,18 @@ export function createStudio(root, api, onChange) {
     generation++;
     stopRecording("");
     for (const item of photoQueue) revokeItem(item);
-    for (const item of audioQueue) revokeItem(item);
+    for (const item of musicQueue) revokeItem(item);
     for (const item of videoQueue) revokeItem(item);
-    photoQueue = [];
-    audioQueue = [];
-    videoQueue = [];
+    photoQueue = []; musicQueue = []; videoQueue = []; singleUpload = null;
     player?.destroy();
-    id = null; info = null; player = null; edited = false; uploadingQueue = false;
+    id = null; info = null; player = null; editedPhotos = false; editedMusic = false; uploadingQueue = false;
     say("");
     root.textContent = "";
   }
 
   return {
     clear,
-    dirty: () => Boolean(photoQueue.length || audioQueue.length || videoQueue.length || recorder || edited || uploadingQueue),
+    dirty: () => Boolean(photoQueue.length || musicQueue.length || videoQueue.length || recorder || editedPhotos || editedMusic || uploadingQueue),
     pause() { player?.pause(); stopRecording(""); },
     async show(experience, onGoCreate) {
       if (!experience) {

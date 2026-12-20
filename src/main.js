@@ -3,8 +3,19 @@ import "./style.css";
 import { createOrb } from "./orb.js";
 import { createWelcomePlayer } from "./welcome.js";
 import { createJourney } from "./journey.js";
-import { createPlayer } from "./message.js";
-import { getInvitation, checkInvitation, getEphemeralToken, getWelcomeAudio, startHeartbeat, endLease , getMessage, known } from "./access.js";
+import { createVoiceMessagePlayer, createMusicExperience, createPhotoGallery } from "./message.js";
+import {
+  getInvitation,
+  checkInvitation,
+  getEphemeralToken,
+  getWelcomeAudio,
+  getRingtone,
+  completeStage,
+  startHeartbeat,
+  endLease,
+  getMessage,
+  known
+} from "./access.js";
 import { createRecipientRecorder } from "./recipient-recorder.js";
 import { createRingtone } from "./ringtone.js";
 
@@ -23,22 +34,40 @@ let nextPlayTime = 0;
 let activeSources = new Set();
 let outputTap = null;
 let hasConnected = false;
-let greeted = false; // true once the AI has been heard, so reconnecting does not greet again
-let finalAnnounced = false;
+let greeted = false;
+let cachedMedia = null;
+let cachedRingtoneUrl = "";
+let lastActiveScreen = "welcome";
+
+const stopAllAudio = ({ keepMusic = false, destroyWelcome = false } = {}) => {
+  try {
+    if (destroyWelcome) welcomePlayer.stop();
+    else welcomePlayer.pause();
+  } catch {}
+  try { stopIncomingCall(); } catch {}
+  try { voicePlayer.pause(); } catch {}
+  if (!keepMusic) {
+    try { musicExp.pause(); } catch {}
+  }
+};
 
 const recipientRecorder = createRecipientRecorder({
   getStream: () => stream,
   onSubmitted: () => {
     if (session) {
       try {
-        session.sendRealtimeInput({ text: "(App note: she has successfully recorded and sent her personal memory. Warmly acknowledge her contribution using: 'Na gode da kika raba waɗannan tunanin da ni. Na san akwai abubuwan da suke da muhimmanci a zuciyarki. Zan tabbatar an isar masa da saƙonki.')" });
+        session.sendRealtimeInput({
+          text: "(App note: she has successfully recorded and sent her personal memory. Warmly thank her using: 'Na gode da kika raba waɗannan tunanin da ni. Na san akwai abubuwan da suke da muhimmanci a zuciyarki. Zan tabbatar an isar masa da saƙonki.' Then invite her to hear his real recorded voice message and call start_final_introduction.)"
+        });
       } catch {}
     }
   },
   onDeclined: () => {
     if (session) {
       try {
-        session.sendRealtimeInput({ text: "(App note: she chose not to record her personal memory. Respect her choice gracefully and continue naturally without pressure.)" });
+        session.sendRealtimeInput({
+          text: "(App note: she chose not to record her personal memory. Respect her choice gracefully with zero pressure, let her know there is still something special prepared directly in his own voice, and call start_final_introduction.)"
+        });
       } catch {}
     }
   }
@@ -48,36 +77,117 @@ const journey = createJourney({
   isPlaying: () => activeSources.size > 0,
   onStage: (stage) => { document.body.dataset.journey = stage === "surprise" ? "preparing" : "talking"; },
   onIntroducing: (on) => { document.body.dataset.journey = on ? "introducing" : "preparing"; },
-  onReady: () => showReady(),
-  onGoodbye: () => { cleanup(); clearCaptions(); setState("ready"); showScreen("end"); },
+  onReady: () => openVoiceMessageStage(),
+  onGoodbye: () => { cleanup(); stopAllAudio(); clearCaptions(); setState("ready"); showScreen("end"); },
   onPromptMemoryRecording: () => recipientRecorder.prompt()
 });
-// The player loads links but never starts by itself; she has to tap Play.
-let player = null;
-function showReady() {
+
+// ─── STAGE 4: PERSONAL VOICE MESSAGE ───
+const voicePlayer = createVoiceMessagePlayer($("voiceMessagePlayer"), {
+  beforePlay: () => {
+    if (startBtn.disabled) cleanup();
+    stopIncomingCall();
+    musicExp.pause();
+  },
+  onComplete: () => {
+    known.listened = true;
+    $("toMusicBtn").hidden = false;
+    completeStage("voice_message").catch(() => getMessage("listened").catch(() => {}));
+  }
+});
+
+// ─── STAGE 5 + 6: PERSISTENT MUSIC EXPERIENCE ───
+const musicExp = createMusicExperience({
+  root: $("musicPlayer"),
+  miniRoot: $("miniMusicSlot"),
+  beforePlay: () => {
+    if (startBtn.disabled) cleanup();
+    voicePlayer.pause();
+    stopIncomingCall();
+  },
+  onContinue: async () => {
+    await completeStage("music").catch(() => {});
+    openGalleryStage();
+  }
+});
+
+let galleryView = null;
+let hasShownTheatreIntro = false;
+
+async function ensureMediaLoaded() {
+  if (cachedMedia) return cachedMedia;
+  const data = await getMessage();
+  cachedMedia = data;
+  if (data.listened) known.listened = true;
+  return data;
+}
+
+async function openVoiceMessageStage() {
   cleanup();
+  stopAllAudio();
   clearCaptions();
   setState("ready");
   document.body.dataset.journey = "ready";
-  showScreen("ready");
-  const heard = () => { known.listened = true; $("after").hidden = false; };
-  player ||= createPlayer($("player"),
-    async () => { const data = await getMessage(); if (data.listened) heard(); return data; },
-    () => { heard(); getMessage("listened").catch(() => {}); },
-    () => { if (startBtn.disabled) cleanup(); });
-  if (!finalAnnounced) window.dispatchEvent(new CustomEvent("lovecraft:final-message-ready"));
-  finalAnnounced = true;
+  lastActiveScreen = "voice_message";
+  musicExp.leaveBackgroundMode();
+  showScreen("voice_message");
+  try {
+    const data = await ensureMediaLoaded();
+    const voiceObj = data.voiceMessage || (data.url ? { url: data.url, duration: data.duration, peaks: data.peaks } : null);
+    const alreadyHeard = known.listened || (known.completedStages || []).includes("voice_message");
+    $("toMusicBtn").hidden = !alreadyHeard && Boolean(voiceObj?.url);
+    voicePlayer.load(voiceObj, alreadyHeard);
+  } catch (err) {
+    $("toMusicBtn").hidden = true;
+    $("voiceMessagePlayer").textContent = err?.message || "Could not load his voice message. Check your internet and refresh.";
+  }
 }
+
+async function openMusicStage() {
+  cleanup();
+  stopAllAudio({ keepMusic: true });
+  lastActiveScreen = "music";
+  musicExp.leaveBackgroundMode();
+  showScreen("music");
+  try {
+    const data = await ensureMediaLoaded();
+    musicExp.load(data.musicTracks || []);
+  } catch (err) {
+    $("musicPlayer").textContent = err?.message || "Could not load music right now. Check your internet and refresh.";
+  }
+}
+
+async function openGalleryStage() {
+  cleanup();
+  stopAllAudio({ keepMusic: true });
+  lastActiveScreen = "gallery";
+  showScreen("gallery");
+  try {
+    const data = await ensureMediaLoaded();
+    musicExp.load(data.musicTracks || []);
+    musicExp.enterBackgroundMode();
+    galleryView?.destroy();
+    const showIntro = !hasShownTheatreIntro;
+    hasShownTheatreIntro = true;
+    galleryView = createPhotoGallery($("photoGallery"), {
+      photos: data.photos || [],
+      videos: data.videos || [],
+      finalMessage: data.finalMessage || "",
+      showIntro,
+      onVideoPlay: () => musicExp.pause()
+    });
+  } catch (err) {
+    $("photoGallery").textContent = err?.message || "Could not load your photos right now. Check your internet and refresh.";
+  }
+}
+
 let freshTurn = false;
 let heardAt = 0;
 let thinkingAt = 0;
-// Token request + socket open. Covers a cold function start on slow mobile data,
-// and stays well inside the token's 60-second window for starting a session.
 const CONNECT_TIMEOUT_MS = 15000;
-let generation = 0; // bumped by cleanup(), which invalidates every older attempt and callback
+let generation = 0;
 let tokenRequest = null;
 
-// Technical detail goes to the console only; transcripts are never logged.
 const log = (message) => console.debug(message);
 const STATES = {
   ready: "Ready when you are",
@@ -89,15 +199,16 @@ const STATES = {
   error: "Not connected"
 };
 const orb = createOrb($("orb"), $("micMeter"));
+
 const showScreen = (name) => {
   if (document.body.dataset.screen === name) return;
   document.body.dataset.screen = name;
-  // Screen readers and keyboards move with the screen.
   document.querySelector(`[data-for="${name}"] h1, [data-for="${name}"] .wordmark`)?.focus?.({ preventScroll: true });
 };
-// After two failed tries she can still reach the message without the conversation.
+
 let failures = 0;
 const offerFallback = () => { failures++; $("fallbackBtn").hidden = failures < 2 || known.listened; };
+
 function setState(state, note = "") {
   document.body.dataset.state = state;
   $("statusText").textContent = STATES[state];
@@ -111,12 +222,13 @@ function caption(id, chunk) {
   $(id).textContent += chunk;
   $("captions").scrollTop = $("captions").scrollHeight;
 }
-// "Thinking" means: we heard speech, it stopped, and no reply audio has started.
 function watchTurn(mic, out, now) {
   if (inState("listening")) {
     if (mic > 0.12) heardAt = now;
     else if (heardAt && now - heardAt > 900 && out < 0.02) { heardAt = 0; thinkingAt = now; setState("thinking"); }
-  } else if (inState("thinking") && (mic > 0.12 || now - thinkingAt > 8000)) setState("listening", now - thinkingAt > 8000 ? "I may have missed that. Say it again if you like." : "");
+  } else if (inState("thinking") && (mic > 0.12 || now - thinkingAt > 8000)) {
+    setState("listening", now - thinkingAt > 8000 ? "I may have missed that. Say it again if you like." : "");
+  }
 }
 function friendly(error) {
   if (error.name === "NotAllowedError" || error.name === "SecurityError") return "Microphone access is off. Tap the icon beside the web address, allow the microphone, then try again.";
@@ -128,9 +240,7 @@ function friendly(error) {
   return "We couldn’t connect just now. Check your internet, then try again.";
 }
 function stopPlayback() {
-  for (const node of activeSources) {
-    try { node.stop(); } catch {}
-  }
+  for (const node of activeSources) { try { node.stop(); } catch {} }
   activeSources.clear();
   if (audioContext) nextPlayTime = audioContext.currentTime;
 }
@@ -186,38 +296,32 @@ function pcm16ToBase64(float32) {
   const bytes = new Uint8Array(buffer);
   let binary = "";
   const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
+  for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   return btoa(binary);
 }
 function startMic() {
   source = audioContext.createMediaStreamSource(stream);
   processor = audioContext.createScriptProcessor(4096, 1, 1);
   processor.onaudioprocess = (event) => {
-    if (!session || journey.introducing) return; // her mic is not sent during the introduction
+    if (!session || journey.introducing) return;
     const input = event.inputBuffer.getChannelData(0);
     orb.micInput(input);
     const pcm16k = resampleTo16k(input, audioContext.sampleRate);
     const data = pcm16ToBase64(pcm16k);
-    try {
-      session.sendRealtimeInput({
-        audio: { data, mimeType: "audio/pcm;rate=16000" }
-      });
-    } catch (err) {
-      log(`Audio send issue: ${err.message}`);
-    }
+    try { session.sendRealtimeInput({ audio: { data, mimeType: "audio/pcm;rate=16000" } }); }
+    catch (err) { log(`Audio send issue: ${err.message}`); }
   };
   source.connect(processor);
-  // Keep the processor alive without routing microphone audio to the speakers.
   const silent = audioContext.createGain();
   silent.gain.value = 0;
   processor.connect(silent);
   silent.connect(audioContext.destination);
   window.__lovecraftSilentGain = silent;
 }
+
 async function startCall() {
-  if (startBtn.disabled) return; // one attempt or session at a time
+  if (startBtn.disabled) return;
+  stopAllAudio();
   startBtn.disabled = true;
   const id = ++generation;
   const isCurrent = () => id === generation;
@@ -234,8 +338,7 @@ async function startCall() {
     try {
       session.sendRealtimeInput({ text: journey.cue(greeted) });
       openingTimer = setTimeout(() => { if (!answered) connectionLost("No reply to the opening", "I didn’t get a reply just then. Tap Reconnect to try again."); }, 20000);
-    }
-    catch (error) { cueSent = false; log(`Opening cue failed: ${error.message}`); }
+    } catch (error) { cueSent = false; log(`Opening cue failed: ${error.message}`); }
   };
   endBtn.disabled = false;
   clearCaptions();
@@ -246,20 +349,20 @@ async function startCall() {
     if (!connected) return abortAttempt(new Error(logMessage));
     log(logMessage);
     journey.disconnect();
-    if (document.body.dataset.screen === "ready") return;
+    if (document.body.dataset.screen === "voice_message") return;
     cleanup();
-    setState("error", note || "The connection dropped. Our talk can’t simply be resumed, so tap Reconnect and we’ll carry on gently.");
+    setState("error", note || "The connection dropped. Tap Reconnect and we’ll carry on gently.");
     offerFallback();
   };
 
   try {
-    if (!window.isSecureContext) throw new Error("This page is not a secure HTTPS context. Use your published Netlify HTTPS URL.");
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser does not provide microphone access. Open the HTTPS site in Chrome.");
+    if (!window.isSecureContext) throw new Error("This page is not a secure HTTPS context.");
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser does not provide microphone access.");
     if (!getInvitation()) throw new Error("Please open your private invitation link to begin.");
     const micStream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
     });
-    if (!isCurrent()) return micStream.getTracks().forEach(track => track.stop());
+    if (!isCurrent()) return micStream.getTracks().forEach((t) => t.stop());
     stream = micStream;
     const [track] = micStream.getAudioTracks?.() || [];
     if (track) {
@@ -272,27 +375,18 @@ async function startCall() {
     if (!isCurrent()) return;
     outputTap = orb.attach(audioContext);
 
-    // The timeout starts after the permission prompt, so reading it does not count.
     const aborted = new Promise((_, reject) => {
       abortAttempt = reject;
-      connectTimer = setTimeout(() => reject(new Error("The voice connection took too long. Check your internet and tap Start voice call to try again.")), CONNECT_TIMEOUT_MS);
+      connectTimer = setTimeout(() => reject(new Error("The voice connection took too long.")), CONNECT_TIMEOUT_MS);
     });
     tokenRequest = new AbortController();
-    const { signal } = tokenRequest;
 
     const open = async () => {
-      log("Microphone permission granted. Requesting a short-lived Gemini token…");
-      const ephemeralToken = await getEphemeralToken(signal);
+      const ephemeralToken = await getEphemeralToken(tokenRequest.signal);
       if (!isCurrent()) return null;
-      log("Temporary token received. Opening Gemini Live WebSocket…");
-
-      const ai = new GoogleGenAI({
-        apiKey: ephemeralToken,
-        httpOptions: { apiVersion: "v1alpha" }
-      });
+      const ai = new GoogleGenAI({ apiKey: ephemeralToken, httpOptions: { apiVersion: "v1alpha" } });
       const opened = await ai.live.connect({
         model: known.model || MODEL,
-        // The system instruction is set server-side in the token (live-token.mjs).
         config: {
           responseModalities: [Modality.AUDIO],
           speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: known.voiceName || "Kore" } } },
@@ -300,54 +394,46 @@ async function startCall() {
           outputAudioTranscription: {}
         },
         callbacks: {
-          onopen: () => {
-            if (!isCurrent()) return;
-            log("Gemini Live WebSocket opened.");
-          },
+          onopen: () => { if (isCurrent()) log("Gemini Live WebSocket opened."); },
           onmessage: (message) => {
             if (!isCurrent()) return;
-          if (message.setupComplete) { setupDone = true; greet(); }
-          if (message.serverContent?.modelTurn || message.serverContent?.inputTranscription || message.toolCall) { answered = true; clearTimeout(openingTimer); }
-          for (const call of message.toolCall?.functionCalls || []) {
-            journey.toolCall(call, (response, scheduling) => {
-              if (!isCurrent() || !session) return;
-              try { session.sendToolResponse({ functionResponses: [{ id: call.id, name: call.name, response, ...(scheduling && { scheduling }) }] }); }
-              catch (error) { log(`Tool reply failed: ${error.message}`); }
-            });
-          }
-          if (message.toolCallCancellation) journey.cancelled();
-          const content = message.serverContent;
-          if (content?.interrupted) {
-            stopPlayback();
-            freshTurn = true;
-            setState("listening");
-          }
-          for (const part of content?.modelTurn?.parts || []) {
-            const audio = part.inlineData;
-            if (audio?.data && audio.mimeType?.startsWith("audio/pcm")) {
-              const rateMatch = audio.mimeType.match(/rate=(\d+)/);
-              greeted = true;
-              journey.audio();
-              playPcm(audio.data, rateMatch ? Number(rateMatch[1]) : 24000);
-              if (!inState("speaking")) setState("speaking");
+            if (message.setupComplete) { setupDone = true; greet(); }
+            if (message.serverContent?.modelTurn || message.serverContent?.inputTranscription || message.toolCall) { answered = true; clearTimeout(openingTimer); }
+            for (const call of message.toolCall?.functionCalls || []) {
+              journey.toolCall(call, (response, scheduling) => {
+                if (!isCurrent() || !session) return;
+                try { session.sendToolResponse({ functionResponses: [{ id: call.id, name: call.name, response, ...(scheduling && { scheduling }) }] }); }
+                catch (error) { log(`Tool reply failed: ${error.message}`); }
+              });
             }
-          }
-          if (content?.inputTranscription?.text) caption("youText", content.inputTranscription.text);
-          if (content?.outputTranscription?.text) {
-            caption("aiText", content.outputTranscription.text);
-            journey.heard(content.outputTranscription.text);
-          }
-          if (content?.turnComplete) {
-            freshTurn = true;
-            if (!activeSources.size) setState("listening");
-            journey.turnEnded();
-          }
+            if (message.toolCallCancellation) journey.cancelled();
+            const content = message.serverContent;
+            if (content?.interrupted) { stopPlayback(); freshTurn = true; setState("listening"); }
+            for (const part of content?.modelTurn?.parts || []) {
+              const audio = part.inlineData;
+              if (audio?.data && audio.mimeType?.startsWith("audio/pcm")) {
+                const rateMatch = audio.mimeType.match(/rate=(\d+)/);
+                greeted = true;
+                journey.audio();
+                playPcm(audio.data, rateMatch ? Number(rateMatch[1]) : 24000);
+                if (!inState("speaking")) setState("speaking");
+              }
+            }
+            if (content?.inputTranscription?.text) caption("youText", content.inputTranscription.text);
+            if (content?.outputTranscription?.text) {
+              caption("aiText", content.outputTranscription.text);
+              journey.heard(content.outputTranscription.text);
+            }
+            if (content?.turnComplete) {
+              freshTurn = true;
+              if (!activeSources.size) setState("listening");
+              journey.turnEnded();
+            }
           },
           onerror: (event) => connectionLost(`Gemini Live error: ${event?.message || "unknown"}`),
           onclose: (event) => connectionLost(`Gemini Live connection closed (${event?.code ?? "no code"}).`)
         }
       });
-      // A socket that opens after we gave up is closed at once and never used.
       if (!isCurrent()) { opened.close(); return null; }
       return opened;
     };
@@ -358,28 +444,20 @@ async function startCall() {
     connected = true;
     startHeartbeat((status) => {
       if (status !== 403) return connectionLost("Session lock lost");
-      cleanup();
-      clearCaptions();
-      player?.destroy(); player = null;
-      showScreen("invalid");
+      cleanup(); stopAllAudio(); clearCaptions(); galleryView?.destroy(); showScreen("invalid");
     });
     startMic();
     hasConnected = true;
     heardAt = 0;
     isMuted = false;
     if (muteBtn) {
-      muteBtn.hidden = false;
-      muteBtn.disabled = false;
+      muteBtn.hidden = false; muteBtn.disabled = false;
       muteBtn.setAttribute("aria-pressed", "false");
       muteBtn.classList.remove("is-muted");
-      const label = $("muteBtnLabel");
-      if (label) label.textContent = "Mute";
-      muteBtn.setAttribute("aria-label", "Mute microphone");
+      const label = $("muteBtnLabel"); if (label) label.textContent = "Mute";
     }
     if (!inState("speaking")) setState("listening");
     orb.start(watchTurn);
-    // Normally setupComplete triggers the greeting. Some SDK releases wait for it inside
-    // connect() and may not pass it on, so send after a short wait if it was never seen.
     if (setupDone) greet();
     else setTimeout(greet, 3000);
   } catch (error) {
@@ -393,6 +471,7 @@ async function startCall() {
     clearTimeout(connectTimer);
   }
 }
+
 function cleanup() {
   generation++;
   journey.cancelled();
@@ -401,7 +480,7 @@ function cleanup() {
   if (processor) { try { processor.disconnect(); } catch {} processor.onaudioprocess = null; processor = null; }
   if (source) { try { source.disconnect(); } catch {} source = null; }
   if (window.__lovecraftSilentGain) { try { window.__lovecraftSilentGain.disconnect(); } catch {} window.__lovecraftSilentGain = null; }
-  if (stream) { stream.getTracks().forEach(track => track.stop()); stream = null; }
+  if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
   if (session) { const old = session; session = null; try { old.close(); } catch {} }
   stopPlayback();
   orb.stop();
@@ -409,80 +488,77 @@ function cleanup() {
   if (audioContext) { audioContext.close().catch(() => {}); audioContext = null; }
   isMuted = false;
   if (muteBtn) {
-    muteBtn.hidden = true;
-    muteBtn.disabled = true;
+    muteBtn.hidden = true; muteBtn.disabled = true;
     muteBtn.setAttribute("aria-pressed", "false");
     muteBtn.classList.remove("is-muted");
-    const label = $("muteBtnLabel");
-    if (label) label.textContent = "Mute";
+    const label = $("muteBtnLabel"); if (label) label.textContent = "Mute";
   }
   startBtn.disabled = false;
 }
-function stopWelcome() {
-  if (welcomePlayer) {
-    welcomePlayer.stop();
-  }
-}
+
 function toggleMute() {
   if (!stream) return;
   const [track] = stream.getAudioTracks?.() || [];
   if (!track) return;
   isMuted = !isMuted;
   track.enabled = !isMuted;
-  if (muteBtn) {
-    muteBtn.setAttribute("aria-pressed", String(isMuted));
-    muteBtn.classList.toggle("is-muted", isMuted);
-    const label = $("muteBtnLabel");
-    if (label) label.textContent = isMuted ? "Unmute" : "Mute";
-    muteBtn.setAttribute("aria-label", isMuted ? "Unmute microphone" : "Mute microphone");
-  }
+  muteBtn.setAttribute("aria-pressed", String(isMuted));
+  muteBtn.classList.toggle("is-muted", isMuted);
+  const label = $("muteBtnLabel"); if (label) label.textContent = isMuted ? "Unmute" : "Mute";
   $("hint").textContent = isMuted ? "Your microphone is muted." : "";
 }
-if (muteBtn) muteBtn.addEventListener("click", toggleMute);
-
+muteBtn?.addEventListener("click", toggleMute);
 startBtn.addEventListener("click", startCall);
+
 let ending = false;
 endBtn.addEventListener("click", () => {
   if (ending) return;
-  ending = true;
-  endBtn.disabled = true;
-  cleanup();
-  clearCaptions();
-  setState("ready");
-  showScreen("end");
+  ending = true; endBtn.disabled = true;
+  cleanup(); stopAllAudio(); clearCaptions(); setState("ready"); showScreen("end");
   setTimeout(() => { ending = false; endBtn.disabled = false; }, 800);
 });
 
-// If the page is left or the network goes, say so instead of looking connected.
 function interrupt(note) {
   const active = startBtn.disabled;
   cleanup();
   if (active) setState("error", note);
 }
-window.addEventListener("beforeunload", () => { stopWelcome(); cleanup(); });
-window.addEventListener("pagehide", () => { stopWelcome(); player?.pause(); });
-window.addEventListener("pagehide", () => interrupt("The call paused. Tap Reconnect to continue."));
+window.addEventListener("beforeunload", () => { stopAllAudio({ destroyWelcome: true }); cleanup(); });
+window.addEventListener("pagehide", () => { stopAllAudio(); interrupt("The call paused. Tap Reconnect to continue."); });
 window.addEventListener("offline", () => interrupt("You’re offline. Reconnect when your internet is back."));
 
+// ─── STAGE 2: INCOMING CALL & RINGTONE ───
 let callState = "WELCOME_PLAYING";
-const ringtone = createRingtone();
+const ringtone = createRingtone({
+  onBlocked: () => { $("unblockRingtoneBtn").hidden = false; }
+});
 
 function showIncomingCall() {
   callState = "INCOMING_CALL";
+  lastActiveScreen = "incoming_call";
+  $("unblockRingtoneBtn").hidden = true;
   $("incomingCallScreen").hidden = false;
-  ringtone.start();
+  ringtone.start(cachedRingtoneUrl);
 }
 
 function stopIncomingCall() {
   ringtone.stop();
+  $("unblockRingtoneBtn").hidden = true;
   $("incomingCallScreen").hidden = true;
 }
 
-$("answerCallBtn").addEventListener("click", () => {
+$("unblockRingtoneBtn").addEventListener("click", () => {
+  $("unblockRingtoneBtn").hidden = true;
+  ringtone.unblock();
+});
+
+$("answerCallBtn").addEventListener("click", async () => {
   if (callState !== "INCOMING_CALL") return;
   callState = "ANSWERING";
-  stopIncomingCall();
+  stopAllAudio();
+  lastActiveScreen = "call";
   callState = "CONNECTING";
+  completeStage("incoming_call").catch(() => {});
   showScreen("call");
   startCall();
 });
@@ -491,14 +567,24 @@ $("declineCallBtn").addEventListener("click", () => {
   if (callState !== "INCOMING_CALL") return;
   callState = "DECLINED";
   stopIncomingCall();
-  showScreen("end");
-  setState("ready", "Call declined.");
+  showScreen("declined");
 });
 
+$("answerLaterBtn").addEventListener("click", () => showIncomingCall());
+$("replayFromDeclinedBtn").addEventListener("click", () => {
+  stopIncomingCall();
+  showScreen("welcome");
+  welcomePlayer.replay();
+});
+
+// ─── STAGE 1: WELCOME AUDIO ───
 const welcomePlayer = createWelcomePlayer({
   wordsEl: $("welcomeWords"),
   statusEl: $("welcomeStatus"),
   listenBtn: $("listenBtn"),
+  replayBtn: $("replayWelcomeBtn"),
+  progressEl: $("welcomeProgress"),
+  timeEl: $("welcomeTime"),
   autoplayHintEl: $("welcomeAutoplayHint"),
   announcementEl: $("announcementCaption"),
   continueBtn: $("continueAfterErrorBtn"),
@@ -510,50 +596,77 @@ const welcomePlayer = createWelcomePlayer({
   },
   onComplete: () => {
     callState = "ANNOUNCEMENT_FINISHED";
-    showIncomingCall();
+    completeStage("welcome").catch(() => {});
+    setTimeout(() => showIncomingCall(), 450);
   }
 });
 
-// Ensure welcome audio never overlaps an answered or declined call, or call end.
-$("answerCallBtn").addEventListener("click", () => stopWelcome(), { capture: true });
-$("declineCallBtn").addEventListener("click", () => stopWelcome(), { capture: true });
-endBtn.addEventListener("click", () => stopWelcome(), { capture: true });
+// Stage navigation buttons
+$("toMusicBtn").addEventListener("click", () => openMusicStage());
+$("backToVoiceBtn").addEventListener("click", () => openVoiceMessageStage());
+$("replayVoiceFromGalleryBtn").addEventListener("click", () => openVoiceMessageStage());
+$("voiceEndBtn").addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
+$("musicEndBtn").addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
+$("readyEndBtn").addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
+$("talkBtn").addEventListener("click", () => { stopAllAudio(); lastActiveScreen = "call"; showScreen("call"); startCall(); });
 
 $("fallbackBtn").addEventListener("click", async () => {
   cleanup();
-  try { await getMessage("skip"); known.stage = "ready"; showReady(); }
+  try { await getMessage("skip"); known.stage = "ready"; openVoiceMessageStage(); }
   catch (error) { $("hint").textContent = error.status === 409 ? error.message : "The message couldn’t be opened yet. Check your internet and try again."; }
 });
-$("returnBtn").addEventListener("click", () => { setState("ready"); showScreen(document.body.dataset.journey === "ready" ? "ready" : "call"); });
-$("readyEndBtn").addEventListener("click", () => { player?.pause(); showScreen("end"); });
-$("talkBtn").addEventListener("click", () => { player?.pause(); showScreen("call"); startCall(); });
-$("reloadBtn").addEventListener("click", () => location.reload());
-window.addEventListener("hashchange", () => location.reload()); // a different link was opened
 
-// The dashboard's visual preview: static screens only. No invitation check, audio, microphone or AI.
+$("returnBtn").addEventListener("click", () => {
+  setState("ready");
+  if (lastActiveScreen === "gallery") openGalleryStage();
+  else if (lastActiveScreen === "music") openMusicStage();
+  else if (lastActiveScreen === "voice_message") openVoiceMessageStage();
+  else if (lastActiveScreen === "incoming_call") showIncomingCall();
+  else showScreen(lastActiveScreen === "call" ? "call" : "welcome");
+});
+$("reloadBtn").addEventListener("click", () => location.reload());
+window.addEventListener("hashchange", () => location.reload());
+
+// ─── STARTUP & REFRESH RESTORATION ───
 const preview = /^#preview=(welcome|call|ready)$/.exec(location.hash)?.[1];
 if (preview) {
-  showScreen(preview);
+  const mapped = preview === "ready" ? "voice_message" : preview;
+  showScreen(mapped);
   for (const button of document.querySelectorAll("button")) button.disabled = true;
   if (preview === "welcome") { welcomePlayer.revealStatic(); showIncomingCall(); }
   if (preview === "call") setState("listening");
   document.body.insertAdjacentHTML("afterbegin", '<p class="preview-flag">Preview — not live</p>');
 } else {
-  // Start prefetching welcome audio immediately in parallel with checkInvitation
-  // instead of waiting sequentially for the invitation check to finish first.
-  if (getInvitation()) welcomePlayer.prefetch();
+  if (getInvitation()) {
+    welcomePlayer.prefetch();
+    getRingtone().then((r) => { if (r?.hasRingtone && r.url) cachedRingtoneUrl = r.url; });
+  }
 
   checkInvitation().then((result) => {
-    if (result === "ready") { stopWelcome(); return showReady(); }
-    if (result === "valid" && known.stage !== "connection") {
-      stopWelcome();
-      welcomePlayer.revealStatic("Sannu Hauwa'u. Our earlier talk can\u2019t be picked up word for word, so we\u2019ll reconnect and carry on gently.");
+    if (result === "invalid" || result === "unreachable") {
+      stopAllAudio({ destroyWelcome: true });
+      showScreen(result);
+      return;
+    }
+
+    const expStage = known.experienceStage || (result === "ready" ? "voice_message" : "welcome");
+
+    if (result === "ready") {
+      stopAllAudio({ destroyWelcome: true });
+      if (expStage === "gallery") return openGalleryStage();
+      if (expStage === "music") return openMusicStage();
+      return openVoiceMessageStage();
+    }
+
+    if (expStage === "incoming_call" || expStage === "conversation" || known.stage !== "connection") {
+      welcomePlayer.pause();
+      welcomePlayer.revealStatic("Hauwa'u, lokaci ya yi. Tap Answer when you are ready to continue.");
       showScreen("welcome");
       showIncomingCall();
       return;
     }
-    if (result !== "valid") stopWelcome();
-    showScreen(result === "valid" ? "welcome" : result);
-    if (result === "valid") welcomePlayer.start();
+
+    showScreen("welcome");
+    welcomePlayer.start();
   });
 }

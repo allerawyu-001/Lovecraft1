@@ -83,8 +83,16 @@
         <label>Topics or memories to avoid<textarea name="topicsToAvoid" rows="3"></textarea><small>One per line, up to 15.</small></label>
         <label>True things about her (optional)<textarea name="personalFacts" rows="3"></textarea><small>One per line. The AI may mention these, and some could reveal who you are.</small></label>
       </fieldset>
+      <fieldset data-panel="message" hidden>
+        <h2>Your message</h2>
+        <p>Your welcome audio, ringtone, personal voice message, music tracks, photos, and videos are managed in separate sections inside <strong>My Message</strong>.</p>
+        <button type="button" class="gold" id="openStudio">Open My Message</button>
+        <label>Final romantic message (shown in Stage 6 with your photo gallery)
+          <textarea name="finalMessage" rows="5" maxlength="1200" placeholder="Write the heartfelt closing note she will read as your music plays softly and she views your photos…"></textarea>
+          <small>Up to 1,200 characters. She reads this at the end of her photo gallery.</small>
+        </label>
+      </fieldset>
     </form>
-    <div data-panel="message" hidden><h2>Your message</h2><p>Your voice and photos are managed in My Message.</p><button type="button" class="gold" id="openStudio">Open My Message</button></div>
     <div data-panel="publish" hidden>
       <h2>Summary</h2><dl id="summary"></dl>
       <div class="row"><button type="button" id="previewBtn">Preview</button></div>

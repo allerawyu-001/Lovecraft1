@@ -190,6 +190,7 @@ function initVoiceStudio() {
               guidance: current.guidance || "",
               topicsToAvoid: Array.isArray(current.topicsToAvoid) ? current.topicsToAvoid : [],
               personalFacts: Array.isArray(current.personalFacts) ? current.personalFacts : [],
+              finalMessage: current.finalMessage || "",
               welcomeVoice: section === "welcome" ? nextVoiceObj : currentBoth.welcomeVoice,
               liveConversationVoice: section === "live" ? nextVoiceObj : currentBoth.liveConversationVoice,
               voiceName: (section === "live" ? nextVoiceObj : currentBoth.liveConversationVoice).voiceId,
@@ -286,9 +287,13 @@ function render() {
     ["Occasion", data.occasion || "New Year 2027"],
     ["Avoiding", data.topicsToAvoid.join(", ") || "Nothing listed"],
     ["Facts given", String(data.personalFacts.length)],
-    ["Music & audio files", current?.audioCount ? `${current.audioCount} saved` : (current?.hasAudio ? "1 saved" : "Optional (not added)")],
-    ["Videos", String(current?.videoCount || 0)],
-    ["Photos", String(current?.photoCount || 0)],
+    ["1. Welcome audio", current?.hasWelcomeAudio ? "Uploaded" : "Default voice fallback"],
+    ["2. Incoming call ringtone", current?.hasRingtone ? "Uploaded" : "Default soft ring"],
+    ["3. Personal voice message", current?.hasVoiceMessage || current?.hasAudio ? "Uploaded" : "Not uploaded yet"],
+    ["4. Music tracks", String(current?.musicCount || 0)],
+    ["5. Photos", String(current?.photoCount || 0)],
+    ["6. Videos", String(current?.videoCount || 0)],
+    ["Final romantic message", data.finalMessage?.trim() ? `${data.finalMessage.trim().length} chars` : "Not written yet"],
     ["Status", status]
   ]) {
     $("summary").append(
@@ -419,8 +424,8 @@ async function loadInvites() {
     const expiresStr = new Date(item.expiresAt).toLocaleDateString();
     const extra = [
       item.lastUsedAt ? "Opened" : null,
-      item.journeyStage && item.journeyStage !== "connection" ? `Stage: ${item.journeyStage}` : null,
-      item.listened ? "Played message" : null
+      item.experienceStage ? `Experience: ${item.experienceStage.replace("_", " ")}` : (item.journeyStage && item.journeyStage !== "connection" ? `Stage: ${item.journeyStage}` : null),
+      item.listened ? "Heard voice message" : null
     ].filter(Boolean).join(" • ");
     dates.textContent = `Created: ${createdStr} | Expires: ${expiresStr}${extra ? ` | ${extra}` : ""}`;
     Object.assign(dates.style, { color: "#666", fontSize: "0.82rem" });

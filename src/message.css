@@ -1,15 +1,642 @@
 [data-player],#player{width:100%;display:flex;flex-direction:column;align-items:center;gap:10px}
-.photo{margin:0;width:100%;display:none;flex-direction:column;align-items:center}.photo.on{display:flex}
-.photo{position:relative}
+.photo{margin:0;width:100%;display:none;flex-direction:column;align-items:center;position:relative}.photo.on{display:flex}
 .photo img{width:100%;height:min(42svh,340px);object-fit:contain;opacity:0;transition:opacity .8s}
 .photo img+img{position:absolute;top:0;left:0}.photo img.show{opacity:1}
 .photo figcaption{min-height:1.5em;font:italic 500 1rem 'Playfair Display',Georgia,serif;text-align:center;overflow-wrap:anywhere}
 .wave{display:flex;align-items:center;gap:2px;width:100%;height:56px}
-.wave i{flex:1;height:calc(6px + var(--h,.2)*50px);border-radius:2px;background:#A34D70}.wave i.done{background:#D6B46A}
-.play-status{min-height:1.4em;margin:0;font-size:.9rem}
-.play-row{display:flex;gap:10px}.volume{display:flex;gap:10px;align-items:center;font-size:.85rem}.volume input{accent-color:#D6B46A;min-height:44px}
-@media (prefers-reduced-motion:reduce){.photo img{transition:none}}
-.volume{white-space:nowrap}
-.video-list{width:100%;display:flex;flex-direction:column;gap:12px;margin-top:8px}
+.wave i{flex:1;height:calc(6px + var(--h,.2)*50px);border-radius:2px;background:#A34D70;transition:background .15s}.wave i.done{background:#D6B46A}
+.play-status{min-height:1.4em;margin:0;font-size:.9rem;color:rgba(243,233,230,.88)}
+.play-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.volume{display:flex;gap:10px;align-items:center;font-size:.85rem;white-space:nowrap;width:100%;max-width:280px;justify-content:center}
+.volume input{accent-color:#D6B46A;min-height:36px;flex:1}
+
+/* Stage Cards (Stages 4 & 5) */
+.stage-card{width:100%;display:flex;flex-direction:column;align-items:center;gap:14px;padding:18px;border-radius:20px;background:rgba(30,9,23,.58);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(214,180,106,.24);box-shadow:0 10px 30px rgba(0,0,0,.32)}
+.seek-row{width:100%;display:flex;align-items:center;gap:10px;font-size:.82rem;color:rgba(243,233,230,.82);font-variant-numeric:tabular-nums}
+.seek-bar{flex:1;accent-color:#D6B46A;min-height:32px;cursor:pointer}
+.track-counter{font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:#D6B46A;margin:0}
+.track-title{font:600 1.35rem/1.3 'Playfair Display',Georgia,serif;color:#FFFFFF;margin:0;overflow-wrap:anywhere}
+.music-controls{display:flex;gap:10px;align-items:center;justify-content:center;flex-wrap:wrap}
+.icon-btn{min-width:48px;padding:8px 14px;font-size:1.35rem;line-height:1}
+.track-list{list-style:none;margin:0;padding:0;width:100%;display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto}
+.track-item{width:100%;text-align:left;min-height:42px;padding:8px 14px;border-radius:12px;border:1px solid rgba(214,180,106,.18);background:rgba(75,25,56,.35);color:#F3E9E6;font-size:.9rem;font-weight:500}
+.track-item.is-active{border-color:#D6B46A;background:rgba(214,180,106,.18);color:#F5E0A8;font-weight:700}
+.continue-stage-btn{width:100%;margin-top:4px}
+
+/* Persistent Mini Music Bar (Stage 6) */
+.mini-music-bar{position:relative;z-index:5;width:100%;display:flex;flex-direction:column;gap:6px;padding:10px 14px;border-radius:16px;background:rgba(16,4,13,.84);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(214,180,106,.28);box-shadow:0 8px 26px rgba(0,0,0,.45)}
+.mini-top-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px}
+.mini-info{display:flex;flex-direction:column;align-items:flex-start;min-width:0;text-align:left;flex:1}
+.mini-label{font-size:.7rem;color:#D6B46A;letter-spacing:.09em;text-transform:uppercase;line-height:1.2}
+.mini-title{font-size:.88rem;color:#FFFFFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.mini-actions{display:flex;gap:6px;align-items:center;flex:none}
+.mini-btn{min-height:36px;padding:6px 12px;font-size:.8rem;border-radius:20px;white-space:nowrap}
+.mini-bottom-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mini-volume{display:flex;align-items:center;gap:8px;font-size:.75rem;color:rgba(243,233,230,.72);width:100%;max-width:210px}
+.mini-volume input{flex:1;accent-color:#D6B46A;min-height:24px;cursor:pointer}
+.mini-status{margin:0;font-size:.76rem;color:#F5E0A8;text-align:left;flex:1;min-width:140px}
+
+/* ─── STAGE 6: CINEMATIC MEMORY THEATRE ─── */
+.memory-theatre{
+  position:relative;
+  width:100%;
+  min-height:min(62svh,520px);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  padding:12px 0 8px;
+  overflow-x:clip;
+}
+
+/* Deep ambient glow & subtle golden constellation */
+.theatre-atmosphere{
+  position:fixed;
+  inset:0;
+  pointer-events:none;
+  z-index:0;
+  overflow:hidden;
+}
+
+.theatre-glow{
+  position:absolute;
+  inset:-15%;
+  background:
+    radial-gradient(ellipse 68% 52% at 50% 42%, rgba(112,38,77,.28) 0%, rgba(20,5,16,.2) 55%, rgba(8,2,8,.92) 100%),
+    radial-gradient(circle 380px at 50% 44%, rgba(214,180,106,.09) 0%, transparent 68%);
+  transition:opacity 1.2s ease, transform 1.4s ease;
+}
+
+.memory-theatre.is-final-moment .theatre-glow{
+  transform:scale(1.06);
+  background:
+    radial-gradient(ellipse 72% 58% at 50% 42%, rgba(112,38,77,.32) 0%, rgba(20,5,16,.22) 55%, rgba(7,2,7,.95) 100%),
+    radial-gradient(circle 440px at 50% 44%, rgba(214,180,106,.16) 0%, transparent 70%);
+}
+
+.theatre-particles{
+  position:absolute;
+  inset:0;
+}
+
+.theatre-particles i{
+  position:absolute;
+  left:var(--px);
+  top:var(--py);
+  width:var(--ps,2px);
+  height:var(--ps,2px);
+  border-radius:50%;
+  background:rgba(245,224,168,.88);
+  box-shadow:0 0 8px rgba(214,180,106,.6);
+  opacity:0;
+  animation:theatreDrift 11s ease-in-out var(--pd,0s) infinite;
+  transition:opacity 1.2s ease;
+}
+
+.memory-theatre.is-final-moment .theatre-particles i{
+  animation-duration:18s;
+  opacity:.24;
+}
+
+@keyframes theatreDrift{
+  0%,100%{opacity:0;transform:translateY(0) scale(.8)}
+  45%,60%{opacity:.52;transform:translateY(-18px) scale(1.15)}
+}
+
+/* Very subtle blurred ambient echo of the previous photograph */
+.theatre-echo{
+  position:absolute;
+  inset:-6%;
+  width:112%;
+  height:112%;
+  object-fit:cover;
+  filter:blur(34px) saturate(.75) brightness(.38);
+  opacity:0;
+  transform:scale(1.06);
+  transition:opacity 1.1s ease;
+}
+
+.theatre-echo.is-visible{
+  opacity:.18;
+}
+
+/* Intro Interlude Overlay */
+.theatre-intro{
+  position:fixed;
+  inset:0;
+  z-index:80;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:28px;
+  background:radial-gradient(circle at 50% 46%, rgba(44,14,32,.96) 0%, rgba(10,2,8,.99) 100%);
+  opacity:0;
+  transition:opacity .7s ease;
+  cursor:pointer;
+}
+
+.theatre-intro.is-active{
+  opacity:1;
+}
+
+.theatre-intro.is-exiting{
+  opacity:0;
+  transition:opacity .52s ease;
+}
+
+.theatre-intro-inner{
+  max-width:440px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:18px;
+  text-align:center;
+  transform:translateY(10px);
+  opacity:0;
+  transition:opacity .85s ease .18s, transform .85s cubic-bezier(.22,1,.36,1) .18s;
+}
+
+.theatre-intro.is-active .theatre-intro-inner{
+  opacity:1;
+  transform:translateY(0);
+}
+
+.theatre-intro-kicker{
+  margin:0;
+  font-size:.74rem;
+  letter-spacing:.26em;
+  text-transform:uppercase;
+  color:rgba(214,180,106,.86);
+}
+
+.theatre-intro-quote{
+  margin:0;
+  font:italic 500 clamp(1.22rem,4.6vw,1.62rem)/1.65 'Playfair Display',Georgia,serif;
+  color:#F8EFEA;
+  text-shadow:0 4px 26px rgba(0,0,0,.6);
+}
+
+.theatre-intro-skip{
+  min-height:44px;
+  padding:8px 26px;
+  font-size:.88rem;
+  margin-top:8px;
+  border-color:rgba(214,180,106,.38);
+}
+
+/* Main Theatre Content */
+.theatre-content{
+  position:relative;
+  z-index:2;
+  width:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:18px;
+  opacity:0;
+  transform:translateY(8px);
+  transition:opacity .65s ease, transform .65s cubic-bezier(.22,1,.36,1);
+}
+
+.theatre-content.is-visible{
+  opacity:1;
+  transform:translateY(0);
+}
+
+/* Empty State */
+.theatre-empty{
+  width:100%;
+  padding:36px 22px;
+  border-radius:18px;
+  background:rgba(20,5,16,.62);
+  border:1px solid rgba(214,180,106,.22);
+  text-align:center;
+}
+
+.theatre-empty-title{
+  margin:0 0 8px;
+  font:500 1.25rem/1.35 'Playfair Display',Georgia,serif;
+  color:#F5E0A8;
+}
+
+.theatre-empty-sub{
+  margin:0;
+  font-size:.92rem;
+  color:rgba(243,233,230,.75);
+}
+
+/* Single-Photo Stage */
+.theatre-stage{
+  width:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:12px;
+  touch-action:pan-y;
+}
+
+.theatre-topbar{
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  min-height:22px;
+}
+
+/* Clean unboxed tabular progress counter (no heavy pill box) */
+.theatre-counter{
+  margin:0;
+  font-size:.82rem;
+  letter-spacing:.18em;
+  color:rgba(243,233,230,.76);
+  font-variant-numeric:tabular-nums;
+}
+
+.theatre-final-label{
+  margin:0;
+  font:italic 500 .86rem 'Playfair Display',Georgia,serif;
+  color:#E6C885;
+  letter-spacing:.06em;
+}
+
+/* Floating Photographic Frame */
+.theatre-frame-shell{
+  position:relative;
+  width:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+}
+
+.theatre-frame{
+  position:relative;
+  width:100%;
+  min-height:clamp(240px,46svh,440px);
+  max-height:min(62svh,540px);
+  padding:10px;
+  border-radius:16px;
+  background:radial-gradient(ellipse at 50% 45%, rgba(36,12,28,.86) 0%, rgba(12,3,10,.96) 100%);
+  border:1px solid rgba(214,180,106,.32);
+  box-shadow:
+    0 22px 54px rgba(0,0,0,.62),
+    0 0 38px rgba(214,180,106,.11),
+    inset 0 1px 0 rgba(245,224,168,.16);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  overflow:hidden;
+  cursor:zoom-in;
+  transition:box-shadow 1s ease, border-color 1s ease, transform .9s cubic-bezier(.22,1,.36,1);
+}
+
+.theatre-frame:active{
+  transform:scale(.992);
+}
+
+.theatre-frame.is-final-photo{
+  border-color:rgba(230,200,133,.66);
+  box-shadow:
+    0 26px 64px rgba(0,0,0,.7),
+    0 0 58px rgba(214,180,106,.24),
+    inset 0 1px 0 rgba(245,224,168,.32);
+}
+
+/* Soft golden light sweep across the frame on reveal */
+.theatre-sweep{
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  background:linear-gradient(112deg, transparent 30%, rgba(245,224,168,.14) 48%, rgba(255,248,232,.22) 50%, rgba(245,224,168,.08) 54%, transparent 72%);
+  transform:translateX(-115%);
+  opacity:0;
+}
+
+.theatre-frame.is-sweeping .theatre-sweep{
+  animation:goldenSweep .95s cubic-bezier(.22,1,.36,1) forwards;
+}
+
+.theatre-frame.is-final-photo.is-sweeping .theatre-sweep{
+  animation-duration:1.3s;
+}
+
+@keyframes goldenSweep{
+  0%{transform:translateX(-115%);opacity:0}
+  25%{opacity:1}
+  100%{transform:translateX(115%);opacity:0}
+}
+
+/* Image preserving natural aspect ratio with zero distortion/cropping */
+.theatre-img{
+  position:relative;
+  z-index:2;
+  display:block;
+  max-width:100%;
+  width:auto;
+  height:auto;
+  max-height:min(58svh,510px);
+  object-fit:contain;
+  border-radius:10px;
+  opacity:0;
+  will-change:transform,opacity;
+}
+
+/* Three gentle transition variations */
+.theatre-frame.is-variant-fade .theatre-img{
+  transform:scale(1.03);
+  transition:opacity .75s ease, transform .95s cubic-bezier(.22,1,.36,1);
+}
+
+.theatre-frame.is-variant-dissolve .theatre-img{
+  transform:translateY(8px) scale(1.015);
+  transition:opacity .82s ease, transform 1s cubic-bezier(.22,1,.36,1);
+}
+
+.theatre-frame.is-variant-focus .theatre-img{
+  transform:scale(.972);
+  transition:opacity .78s ease, transform .95s cubic-bezier(.22,1,.36,1);
+}
+
+/* Slower emotional reveal for the final photograph */
+.theatre-frame.is-final-photo .theatre-img{
+  transition:opacity 1.15s ease, transform 1.35s cubic-bezier(.22,1,.36,1);
+}
+
+.theatre-img.is-visible{
+  opacity:1;
+  transform:translateY(0) scale(1);
+}
+
+/* Loading Shimmer */
+.theatre-loader{
+  position:absolute;
+  inset:12px;
+  border-radius:10px;
+  background:rgba(36,12,28,.55);
+  overflow:hidden;
+  z-index:1;
+}
+
+.theatre-loader-shimmer{
+  position:absolute;
+  inset:0;
+  background:linear-gradient(90deg, transparent, rgba(214,180,106,.12), transparent);
+  transform:translateX(-100%);
+  animation:loaderShimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes loaderShimmer{
+  to{transform:translateX(100%)}
+}
+
+/* Error Card (never crashes gallery) */
+.theatre-error{
+  width:100%;
+  min-height:220px;
+  padding:28px 20px;
+  border-radius:16px;
+  background:rgba(28,8,21,.76);
+  border:1px solid rgba(214,180,106,.28);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  text-align:center;
+  color:rgba(243,233,230,.85);
+}
+
+.theatre-error p{
+  margin:0;
+  font-size:.94rem;
+}
+
+.theatre-retry-btn{
+  min-height:44px;
+  padding:8px 24px;
+  font-size:.9rem;
+}
+
+/* Optional Caption below photograph */
+.theatre-caption{
+  margin:4px 0 0;
+  max-width:34ch;
+  font:italic 500 1.08rem/1.55 'Playfair Display',Georgia,serif;
+  color:#F5E0A8;
+  text-align:center;
+  overflow-wrap:anywhere;
+  opacity:0;
+  transform:translateY(5px);
+  transition:opacity .6s ease, transform .6s cubic-bezier(.22,1,.36,1);
+}
+
+.theatre-caption.is-visible{
+  opacity:1;
+  transform:translateY(0);
+}
+
+.theatre-zoom-hint{
+  margin:-4px 0 0;
+  font-size:.74rem;
+  letter-spacing:.04em;
+  color:rgba(243,233,230,.46);
+  opacity:0;
+  transition:opacity .45s ease;
+}
+
+.theatre-zoom-hint.is-visible{
+  opacity:1;
+}
+
+/* Recipient-Controlled Navigation */
+.theatre-nav{
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  margin-top:4px;
+}
+
+.theatre-nav-btn{
+  min-height:46px;
+  padding:8px 16px;
+  font-size:.88rem;
+  white-space:nowrap;
+  flex:none;
+}
+
+.theatre-nav-btn:disabled{
+  opacity:.35;
+  cursor:default;
+}
+
+.theatre-dots{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  flex-wrap:wrap;
+  max-width:160px;
+}
+
+.theatre-dot{
+  width:8px;
+  height:8px;
+  min-height:8px;
+  padding:0;
+  border-radius:50%;
+  border:1px solid rgba(214,180,106,.55);
+  background:transparent;
+  cursor:pointer;
+  transition:transform .25s ease, background-color .25s ease, border-color .25s ease;
+}
+
+.theatre-dot.is-active{
+  background:#E6C885;
+  border-color:#F5E0A8;
+  transform:scale(1.3);
+}
+
+/* Final Romantic Message Card (revealed softly on final photo) */
+.final-message-card{
+  width:100%;
+  padding:24px 22px;
+  border-radius:18px;
+  background:linear-gradient(180deg, rgba(112,38,77,.38), rgba(20,5,16,.76));
+  border:1px solid rgba(214,180,106,.45);
+  box-shadow:0 16px 38px rgba(0,0,0,.44), 0 0 28px rgba(214,180,106,.12);
+  text-align:center;
+}
+
+.theatre-final-card{
+  opacity:0;
+  transform:translateY(14px);
+  transition:opacity .95s ease, transform .95s cubic-bezier(.22,1,.36,1);
+}
+
+.theatre-final-card.is-revealed{
+  opacity:1;
+  transform:translateY(0);
+}
+
+.final-eyebrow{font-size:.75rem;letter-spacing:.18em;text-transform:uppercase;color:#D6B46A;margin:0 0 10px}
+.final-text{font:500 1.15rem/1.75 'Playfair Display',Georgia,serif;color:#FFFFFF;white-space:pre-line;margin:0;overflow-wrap:anywhere}
+
+/* Optional Videos */
+.video-list,.gallery-videos{width:100%;display:flex;flex-direction:column;gap:12px;margin-top:6px}
 .video-item{margin:0;width:100%}
 .video-item video{display:block;width:100%;max-height:360px;border-radius:12px;background:#1a0a13}
+
+/* Fullscreen Lightbox Overlay */
+.theatre-lightbox{
+  position:fixed;
+  inset:0;
+  z-index:120;
+  background:rgba(8,2,8,.96);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  padding:calc(16px + env(safe-area-inset-top,0px)) 16px calc(20px + env(safe-area-inset-bottom,0px));
+  opacity:0;
+  transition:opacity .24s ease;
+}
+
+.theatre-lightbox.is-open{
+  opacity:1;
+}
+
+.theatre-lightbox-close{
+  position:absolute;
+  top:calc(12px + env(safe-area-inset-top,0px));
+  right:14px;
+  z-index:4;
+  width:46px;
+  height:46px;
+  min-height:46px;
+  padding:0;
+  border-radius:50%;
+  background:rgba(30,9,23,.82);
+  border:1px solid rgba(214,180,106,.45);
+  color:#F8EFEA;
+  font-size:1.15rem;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+
+.theatre-lightbox-stage{
+  flex:1;
+  width:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  overflow:hidden;
+  padding-top:42px;
+}
+
+.theatre-lightbox-img{
+  max-width:100%;
+  max-height:calc(100svh - 170px);
+  width:auto;
+  height:auto;
+  object-fit:contain;
+  border-radius:6px;
+  box-shadow:0 24px 64px rgba(0,0,0,.78);
+}
+
+.theatre-lightbox-caption{
+  margin:0;
+  max-width:38ch;
+  font:italic 500 1rem/1.5 'Playfair Display',Georgia,serif;
+  color:#F5E0A8;
+  text-align:center;
+  overflow-wrap:anywhere;
+}
+
+.theatre-lightbox-nav{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:18px;
+  margin-top:10px;
+}
+
+.theatre-lb-btn{
+  min-width:48px;
+  min-height:44px;
+  padding:6px 14px;
+  font-size:1.1rem;
+}
+
+.theatre-lb-btn:disabled{
+  opacity:.35;
+  cursor:default;
+}
+
+.theatre-lb-counter{
+  font-size:.86rem;
+  letter-spacing:.14em;
+  color:rgba(243,233,230,.82);
+  font-variant-numeric:tabular-nums;
+}
+
+/* Reduced Motion */
+@media (prefers-reduced-motion:reduce){
+  .photo img,.theatre-img,.theatre-frame,.theatre-caption,.theatre-intro,.theatre-intro-inner,.theatre-content,.theatre-echo,.theatre-glow,.theatre-final-card,.theatre-lightbox{
+    transition:none !important;
+  }
+  .theatre-particles,.theatre-sweep,.theatre-loader-shimmer{
+    display:none !important;
+    animation:none !important;
+  }
+}
+
+@media (max-width:390px){
+  .theatre-nav-btn{padding:8px 12px;font-size:.82rem}
+  .theatre-dots{gap:5px;max-width:120px}
+}

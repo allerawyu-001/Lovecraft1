@@ -63,7 +63,7 @@ export const createJourney = ({ isPlaying, onStage, onIntroducing, onReady, onGo
     heard(text) {
       said = (said + text).slice(-600);
       // If the introduction was spoken without the tool call, still ask the server.
-      if (!intro && known.stage === "surprise" && spoken()) {
+      if (!intro && (known.stage === "surprise" || known.stage === "personal_memory") && spoken()) {
         begin(false);
         postJourney("final").then((r) => { if (intro) r.approved ? (approve(), intro.audio = true, maybeFinish()) : cancel(); }).catch(cancel);
       }
