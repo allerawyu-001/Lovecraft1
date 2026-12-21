@@ -100,39 +100,27 @@
     <section class="screen stage-screen" data-for="voice_message">
       <p class="wordmark" tabindex="-1">LOVECRAFT</p>
       <div class="stage-heading">
-        <p class="stage-step">Step 4 of 6</p>
+        <p class="stage-step">Step 4 of 5</p>
         <h1 tabindex="-1">His Voice Message</h1>
         <p class="small" lang="ha">To, Aunty Ummi, wannan karon za ki ji muryarsa kai tsaye. Ki saurara da kyau. ❤️</p>
       </div>
       <div id="voiceMessagePlayer"></div>
       <div class="stage-footer">
-        <button id="toMusicBtn" class="gold continue-stage-btn" type="button" hidden>Continue to Music →</button>
+        <button id="toMusicBtn" class="gold continue-stage-btn" type="button" hidden>Continue to Music &amp; Memories →</button>
         <button id="voiceEndBtn" class="quiet btn-end" type="button">End Journey</button>
       </div>
     </section>
 
-    <!-- STAGE 5: MUSIC EXPERIENCE -->
-    <section class="screen stage-screen" data-for="music">
-      <p class="wordmark" tabindex="-1">LOVECRAFT</p>
-      <div class="stage-heading">
-        <p class="stage-step">Step 5 of 6</p>
-        <h1 tabindex="-1">Songs For You</h1>
-        <p class="small">Enjoy the songs chosen for this moment. Your music will keep playing softly when you open your photos.</p>
-      </div>
-      <div id="musicPlayer"></div>
-      <div class="stage-footer">
-        <button id="backToVoiceBtn" class="quiet" type="button">← Back to his voice</button>
-        <button id="musicEndBtn" class="quiet btn-end" type="button">End Journey</button>
-      </div>
-    </section>
+    <!-- Hidden legacy mount retained only for JS reference compatibility -->
+    <div id="musicPlayer" hidden></div>
 
-    <!-- STAGE 6: PHOTO GALLERY & FINAL ROMANTIC MESSAGE -->
+    <!-- STAGE 5: INTEGRATED MUSIC & MEMORY THEATRE -->
     <section class="screen stage-screen gallery-screen" data-for="gallery">
       <p class="wordmark" tabindex="-1">LOVECRAFT</p>
       <div class="stage-heading">
-        <p class="stage-step">Step 6 of 6</p>
-        <h1 tabindex="-1">Memory Theatre</h1>
-        <p class="small">Take your time with each photograph. Swipe, use Next, or tap a photo to view it larger.</p>
+        <p class="stage-step">Step 5 of 5</p>
+        <h1 tabindex="-1">Music &amp; Memories</h1>
+        <p class="small">Sit back as each photograph appears with your soundtrack. Pause photos or control music anytime.</p>
       </div>
       <div id="photoGallery"></div>
       <div id="miniMusicSlot"></div>

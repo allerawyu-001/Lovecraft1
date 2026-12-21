@@ -23,18 +23,24 @@
 .track-item.is-active{border-color:#D6B46A;background:rgba(214,180,106,.18);color:#F5E0A8;font-weight:700}
 .continue-stage-btn{width:100%;margin-top:4px}
 
-/* Persistent Mini Music Bar (Stage 6) */
-.mini-music-bar{position:relative;z-index:5;width:100%;display:flex;flex-direction:column;gap:6px;padding:10px 14px;border-radius:16px;background:rgba(16,4,13,.84);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(214,180,106,.28);box-shadow:0 8px 26px rgba(0,0,0,.45)}
+/* Integrated Music Player Bar (Simultaneous with Photo Theatre) */
+.mini-music-bar{position:relative;z-index:5;width:100%;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-radius:16px;background:rgba(16,4,13,.88);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(214,180,106,.32);box-shadow:0 10px 30px rgba(0,0,0,.48)}
 .mini-top-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px}
 .mini-info{display:flex;flex-direction:column;align-items:flex-start;min-width:0;text-align:left;flex:1}
-.mini-label{font-size:.7rem;color:#D6B46A;letter-spacing:.09em;text-transform:uppercase;line-height:1.2}
-.mini-title{font-size:.88rem;color:#FFFFFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.mini-label{font-size:.7rem;color:#D6B46A;letter-spacing:.09em;text-transform:uppercase;line-height:1.25}
+.mini-title{font-size:.92rem;color:#FFFFFF;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .mini-actions{display:flex;gap:6px;align-items:center;flex:none}
-.mini-btn{min-height:36px;padding:6px 12px;font-size:.8rem;border-radius:20px;white-space:nowrap}
-.mini-bottom-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mini-btn{min-height:44px;padding:6px 14px;font-size:.82rem;border-radius:24px;white-space:nowrap}
+.mini-icon-btn{min-width:44px;padding:6px 10px;font-size:1.2rem;line-height:1}
+.mini-play-btn{padding:6px 16px;font-weight:700}
+.mini-seek-row{width:100%;display:flex;align-items:center;gap:8px;font-size:.75rem;color:rgba(243,233,230,.74);font-variant-numeric:tabular-nums}
+.mini-seek-bar{flex:1;accent-color:#D6B46A;min-height:28px;cursor:pointer}
+.mini-bottom-row{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .mini-volume{display:flex;align-items:center;gap:8px;font-size:.75rem;color:rgba(243,233,230,.72);width:100%;max-width:210px}
-.mini-volume input{flex:1;accent-color:#D6B46A;min-height:24px;cursor:pointer}
-.mini-status{margin:0;font-size:.76rem;color:#F5E0A8;text-align:left;flex:1;min-width:140px}
+.mini-volume input{flex:1;accent-color:#D6B46A;min-height:26px;cursor:pointer}
+.mini-secondary-actions{display:flex;gap:6px;align-items:center}
+.mini-text-btn{min-height:36px;padding:4px 12px;font-size:.78rem}
+.mini-status{margin:0;font-size:.78rem;color:#F5E0A8;text-align:left;line-height:1.4}
 
 /* ─── STAGE 6: CINEMATIC MEMORY THEATRE ─── */
 .memory-theatre{
@@ -449,27 +455,71 @@
   opacity:1;
 }
 
+/* Delicate Automatic Presentation Progress Hairline */
+.theatre-progress-track{
+  width:min(86%,380px);
+  height:2px;
+  border-radius:99px;
+  background:rgba(214,180,106,.18);
+  overflow:hidden;
+  margin-top:-2px;
+}
+
+.theatre-progress-fill{
+  display:block;
+  width:100%;
+  height:100%;
+  background:linear-gradient(90deg, rgba(214,180,106,.55), #F5E0A8);
+  transform-origin:left center;
+  transform:scaleX(0);
+  transition:transform .12s linear;
+}
+
 /* Recipient-Controlled Navigation */
 .theatre-nav{
   width:100%;
   display:flex;
   align-items:center;
   justify-content:space-between;
-  gap:10px;
+  gap:8px;
   margin-top:4px;
 }
 
 .theatre-nav-btn{
   min-height:46px;
   padding:8px 16px;
-  font-size:.88rem;
+  font-size:.86rem;
   white-space:nowrap;
   flex:none;
 }
 
-.theatre-nav-btn:disabled{
+.theatre-pause-btn{
+  min-height:46px;
+  padding:8px 14px;
+  font-size:.84rem;
+  white-space:nowrap;
+  border-color:rgba(214,180,106,.45);
+}
+
+.theatre-pause-btn[aria-pressed="true"]{
+  background:rgba(214,180,106,.18);
+  color:#F5E0A8;
+  border-color:#D6B46A;
+}
+
+.theatre-nav-btn:disabled,
+.theatre-pause-btn:disabled{
   opacity:.35;
   cursor:default;
+}
+
+.theatre-dots-row{
+  width:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:10px;
+  margin-top:2px;
 }
 
 .theatre-dots{
@@ -478,7 +528,15 @@
   justify-content:center;
   gap:7px;
   flex-wrap:wrap;
-  max-width:160px;
+  max-width:220px;
+}
+
+.theatre-closing-trigger{
+  min-height:40px;
+  padding:6px 18px;
+  font-size:.84rem;
+  border-color:rgba(230,200,133,.5);
+  color:#F5E0A8;
 }
 
 .theatre-dot{
@@ -637,6 +695,7 @@
 }
 
 @media (max-width:390px){
-  .theatre-nav-btn{padding:8px 12px;font-size:.82rem}
-  .theatre-dots{gap:5px;max-width:120px}
+  .theatre-nav-btn{padding:8px 11px;font-size:.8rem}
+  .theatre-pause-btn{padding:8px 10px;font-size:.78rem}
+  .theatre-dots{gap:6px;max-width:180px}
 }

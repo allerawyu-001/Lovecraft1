@@ -37,6 +37,9 @@ let hasConnected = false;
 let greeted = false;
 let cachedMedia = null;
 let cachedRingtoneUrl = "";
+let ringtoneLoaded = false;
+let ringtonePromise = null;
+let ringtoneGraceTimer = null;
 let lastActiveScreen = "welcome";
 
 const stopAllAudio = ({ keepMusic = false, destroyWelcome = false } = {}) => {
@@ -83,31 +86,49 @@ const journey = createJourney({
 });
 
 // ─── STAGE 4: PERSONAL VOICE MESSAGE ───
+let voiceAutoTransition = null;
+const cancelVoiceTransition = () => {
+  if (voiceAutoTransition) {
+    clearTimeout(voiceAutoTransition);
+    voiceAutoTransition = null;
+  }
+};
+
 const voicePlayer = createVoiceMessagePlayer($("voiceMessagePlayer"), {
   beforePlay: () => {
+    cancelVoiceTransition();
     if (startBtn.disabled) cleanup();
     stopIncomingCall();
     musicExp.pause();
   },
   onComplete: () => {
+    const wasAlreadyHeard = known.listened;
     known.listened = true;
     $("toMusicBtn").hidden = false;
     completeStage("voice_message").catch(() => getMessage("listened").catch(() => {}));
+    // Smoothly transition into the unified Music & Memories experience after the real recording ends.
+    if (!wasAlreadyHeard && document.body.dataset.screen === "voice_message") {
+      cancelVoiceTransition();
+      voiceAutoTransition = setTimeout(() => {
+        voiceAutoTransition = null;
+        if (document.body.dataset.screen === "voice_message") {
+          openGalleryStage({ autoPlayMusic: true });
+        }
+      }, 1100);
+    }
   }
 });
 
-// ─── STAGE 5 + 6: PERSISTENT MUSIC EXPERIENCE ───
+// ─── INTEGRATED MUSIC & MEMORY THEATRE (SINGLE AUDIO INSTANCE) ───
 const musicExp = createMusicExperience({
   root: $("musicPlayer"),
   miniRoot: $("miniMusicSlot"),
+  loop: false,
   beforePlay: () => {
+    cancelVoiceTransition();
     if (startBtn.disabled) cleanup();
     voicePlayer.pause();
     stopIncomingCall();
-  },
-  onContinue: async () => {
-    await completeStage("music").catch(() => {});
-    openGalleryStage();
   }
 });
 
@@ -123,6 +144,7 @@ async function ensureMediaLoaded() {
 }
 
 async function openVoiceMessageStage() {
+  cancelVoiceTransition();
   cleanup();
   stopAllAudio();
   clearCaptions();
@@ -143,29 +165,18 @@ async function openVoiceMessageStage() {
   }
 }
 
-async function openMusicStage() {
-  cleanup();
-  stopAllAudio({ keepMusic: true });
-  lastActiveScreen = "music";
-  musicExp.leaveBackgroundMode();
-  showScreen("music");
-  try {
-    const data = await ensureMediaLoaded();
-    musicExp.load(data.musicTracks || []);
-  } catch (err) {
-    $("musicPlayer").textContent = err?.message || "Could not load music right now. Check your internet and refresh.";
-  }
-}
-
-async function openGalleryStage() {
+async function openGalleryStage({ autoPlayMusic = true } = {}) {
+  cancelVoiceTransition();
   cleanup();
   stopAllAudio({ keepMusic: true });
   lastActiveScreen = "gallery";
   showScreen("gallery");
   try {
     const data = await ensureMediaLoaded();
+    // Ensure server progress records integrated experience reached (backward-compatible with music + gallery).
+    completeStage("music").catch(() => {});
     musicExp.load(data.musicTracks || []);
-    musicExp.enterBackgroundMode();
+    musicExp.enterBackgroundMode({ autoPlay: autoPlayMusic });
     galleryView?.destroy();
     const showIntro = !hasShownTheatreIntro;
     hasShownTheatreIntro = true;
@@ -177,7 +188,7 @@ async function openGalleryStage() {
       onVideoPlay: () => musicExp.pause()
     });
   } catch (err) {
-    $("photoGallery").textContent = err?.message || "Could not load your photos right now. Check your internet and refresh.";
+    $("photoGallery").textContent = err?.message || "Could not load your memories right now. Check your internet and refresh.";
   }
 }
 
@@ -533,15 +544,49 @@ const ringtone = createRingtone({
   onBlocked: () => { $("unblockRingtoneBtn").hidden = false; }
 });
 
+function clearRingtoneGrace() {
+  if (ringtoneGraceTimer) {
+    clearTimeout(ringtoneGraceTimer);
+    ringtoneGraceTimer = null;
+  }
+}
+
 function showIncomingCall() {
   callState = "INCOMING_CALL";
   lastActiveScreen = "incoming_call";
+  clearRingtoneGrace();
+  // Ensure welcome, voice message, and music are stopped/paused so only the ringtone plays.
+  try { welcomePlayer.pause(); } catch {}
+  try { voicePlayer.pause(); } catch {}
+  try { musicExp.pause(); } catch {}
   $("unblockRingtoneBtn").hidden = true;
   $("incomingCallScreen").hidden = false;
-  ringtone.start(cachedRingtoneUrl);
+
+  if (cachedRingtoneUrl) {
+    ringtone.start(cachedRingtoneUrl);
+    return;
+  }
+  if (ringtoneLoaded || !ringtonePromise) {
+    ringtone.start("");
+    return;
+  }
+  // Custom ringtone lookup is still in flight: wait briefly so custom ringtone wins over fallback.
+  ringtoneGraceTimer = setTimeout(() => {
+    ringtoneGraceTimer = null;
+    if (callState === "INCOMING_CALL" && !ringtone.isPlaying()) {
+      ringtone.start(cachedRingtoneUrl || "");
+    }
+  }, 1200);
+  ringtonePromise.then(() => {
+    clearRingtoneGrace();
+    if (callState === "INCOMING_CALL") {
+      ringtone.start(cachedRingtoneUrl || "");
+    }
+  });
 }
 
 function stopIncomingCall() {
+  clearRingtoneGrace();
   ringtone.stop();
   $("unblockRingtoneBtn").hidden = true;
   $("incomingCallScreen").hidden = true;
@@ -602,13 +647,13 @@ const welcomePlayer = createWelcomePlayer({
 });
 
 // Stage navigation buttons
-$("toMusicBtn").addEventListener("click", () => openMusicStage());
-$("backToVoiceBtn").addEventListener("click", () => openVoiceMessageStage());
-$("replayVoiceFromGalleryBtn").addEventListener("click", () => openVoiceMessageStage());
-$("voiceEndBtn").addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
-$("musicEndBtn").addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
-$("readyEndBtn").addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
-$("talkBtn").addEventListener("click", () => { stopAllAudio(); lastActiveScreen = "call"; showScreen("call"); startCall(); });
+$("toMusicBtn")?.addEventListener("click", () => openGalleryStage({ autoPlayMusic: true }));
+$("backToVoiceBtn")?.addEventListener("click", () => openVoiceMessageStage());
+$("replayVoiceFromGalleryBtn")?.addEventListener("click", () => openVoiceMessageStage());
+$("voiceEndBtn")?.addEventListener("click", () => { cancelVoiceTransition(); stopAllAudio(); showScreen("end"); });
+$("musicEndBtn")?.addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
+$("readyEndBtn")?.addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
+$("talkBtn")?.addEventListener("click", () => { stopAllAudio(); lastActiveScreen = "call"; showScreen("call"); startCall(); });
 
 $("fallbackBtn").addEventListener("click", async () => {
   cleanup();
@@ -618,8 +663,7 @@ $("fallbackBtn").addEventListener("click", async () => {
 
 $("returnBtn").addEventListener("click", () => {
   setState("ready");
-  if (lastActiveScreen === "gallery") openGalleryStage();
-  else if (lastActiveScreen === "music") openMusicStage();
+  if (lastActiveScreen === "gallery" || lastActiveScreen === "music") openGalleryStage({ autoPlayMusic: true });
   else if (lastActiveScreen === "voice_message") openVoiceMessageStage();
   else if (lastActiveScreen === "incoming_call") showIncomingCall();
   else showScreen(lastActiveScreen === "call" ? "call" : "welcome");
@@ -639,7 +683,16 @@ if (preview) {
 } else {
   if (getInvitation()) {
     welcomePlayer.prefetch();
-    getRingtone().then((r) => { if (r?.hasRingtone && r.url) cachedRingtoneUrl = r.url; });
+    ringtonePromise = getRingtone()
+      .then((r) => {
+        cachedRingtoneUrl = r?.hasRingtone && r.url ? r.url : "";
+      })
+      .catch(() => {
+        cachedRingtoneUrl = "";
+      })
+      .finally(() => {
+        ringtoneLoaded = true;
+      });
   }
 
   checkInvitation().then((result) => {
@@ -653,8 +706,9 @@ if (preview) {
 
     if (result === "ready") {
       stopAllAudio({ destroyWelcome: true });
-      if (expStage === "gallery") return openGalleryStage();
-      if (expStage === "music") return openMusicStage();
+      if (expStage === "gallery" || expStage === "music" || known.listened) {
+        return openGalleryStage({ autoPlayMusic: true });
+      }
       return openVoiceMessageStage();
     }
 

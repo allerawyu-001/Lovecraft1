@@ -591,6 +591,9 @@ export async function playable(media = {}) {
       order: typeof p.order === "number" ? p.order : idx,
       at: p.at,
       caption: p.caption,
+      meaningful: Boolean(p.meaningful),
+      ...(typeof p.displaySeconds === "number" && Number.isFinite(p.displaySeconds) ? { displaySeconds: p.displaySeconds } : {}),
+      isFinal: idx === photoItems.length - 1,
       fileName: p.fileName || undefined,
       mimeType: p.mimeType || undefined,
       url: signedAssetUrl(p)

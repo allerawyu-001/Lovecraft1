@@ -334,7 +334,12 @@ function serializeListItem(item, id, kind, idx = 0) {
     format: item.format || null,
     duration: item.duration ?? null,
     durationKnown: item.durationKnown !== false,
-    ...(kind === "photo" && { at: item.at ?? 0, caption: item.caption || "" }),
+    ...(kind === "photo" && {
+      at: item.at ?? 0,
+      caption: item.caption || "",
+      meaningful: Boolean(item.meaningful),
+      ...(typeof item.displaySeconds === "number" && Number.isFinite(item.displaySeconds) ? { displaySeconds: item.displaySeconds } : {})
+    }),
     mimeType: item.mimeType || null,
     contentType: item.contentType || item.mimeType || null,
     size: item.size || null,
@@ -695,12 +700,24 @@ export default handler(async (body, request, context) => {
         if (typeof e.caption !== "string" || e.caption.length > LIMITS.caption) throw bad("A caption is too long.");
         seen.add(p.id);
         const explicitOrder = typeof e.order === "number" && Number.isFinite(e.order) ? e.order : ordered.length;
-        ordered.push({ ...p, at: e.at, caption: e.caption.trim(), order: explicitOrder });
+        const meaningful = typeof e.meaningful === "boolean" ? e.meaningful : Boolean(p.meaningful);
+        const displaySeconds =
+          typeof e.displaySeconds === "number" && Number.isFinite(e.displaySeconds)
+            ? Math.max(4, Math.min(30, Math.round(e.displaySeconds)))
+            : (e.displaySeconds === null ? undefined : p.displaySeconds);
+        ordered.push({
+          ...p,
+          at: e.at,
+          caption: e.caption.trim(),
+          order: explicitOrder,
+          meaningful,
+          ...(typeof displaySeconds === "number" ? { displaySeconds } : {})
+        });
       }
       if (ordered.length !== photos.length) throw bad("The photo list changed. Reload and try again.");
       photos = ordered
         .sort((a, b) => a.order - b.order)
-        .map((p, idx) => ({ ...p, order: idx }));
+        .map((p, idx, arr) => ({ ...p, order: idx, isFinal: idx === arr.length - 1 }));
     }
 
     tx.update(ref, {

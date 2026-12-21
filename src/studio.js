@@ -389,6 +389,9 @@ export function createStudio(root, api, onChange) {
     }
     const maxBytes = kind === "ringtone" ? (info.limits.ringtoneBytes || 10 * 1024 * 1024) : (info.limits.audioBytes || 20 * 1024 * 1024);
     const maxSec = kind === "ringtone" ? (info.limits.ringtoneSeconds || 90) : (info.limits.seconds || 600);
+    if (!file.size || file.size <= 0) {
+      return say(`${label} file is empty. Choose a valid audio file.`);
+    }
     if (file.size > maxBytes) {
       return say(`${label} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
     }
@@ -490,8 +493,27 @@ export function createStudio(root, api, onChange) {
     }
   }
 
-  async function queueMusicFiles(files) {
+  async function queueMusicFiles(files, replaceId = null) {
     if (!info) return;
+    if (replaceId) {
+      if (uploadingQueue) return;
+      const picked = files[0];
+      if (!picked) return;
+      const contentType = resolveAudioMime(picked);
+      if (!contentType) return say("Unsupported audio format. Use MP3, WAV, M4A, OGG, WebM, AAC, or FLAC.");
+      if (picked.size > info.limits.audioBytes) return say(`File exceeds ${Math.round(info.limits.audioBytes / (1024 * 1024))} MB.`);
+      const url = URL.createObjectURL(picked);
+      const cleanTitle = (picked.name || "Track").replace(/\.[^.]+$/, "").slice(0, 80);
+      const item = { localId: `mus-${seqId++}`, clientUploadId: newUploadId(), blob: picked, fileName: picked.name || `track-${Date.now()}`, title: cleanTitle, contentType, size: picked.size, url, duration: null, peaks: DEFAULT_PEAKS, state: "ready", progress: 0, statusText: "", error: "", replaceId };
+      musicQueue.push(item);
+      uploadingQueue = true;
+      render();
+      uploadOneMusic(item).then(async (ok) => {
+        if (ok) { revokeItem(item); musicQueue = musicQueue.filter((m) => m !== item); await refreshQuiet(); say(`Replaced track with "${item.title}".`); }
+      }).finally(() => { uploadingQueue = false; render(); });
+      return;
+    }
+
     const maxTracks = info.limits.musicTracks || 6;
     const activeQueued = musicQueue.filter((item) => item.state !== "done").length;
     const remaining = maxTracks - (info.musicList || []).length - activeQueued;
@@ -503,16 +525,16 @@ export function createStudio(root, api, onChange) {
       const contentType = resolveAudioMime(file);
       const localId = `mus-${seqId++}`;
       if (!contentType) {
-        musicQueue.push({ localId, blob: file, fileName: file.name || "track", title: file.name || "Track", contentType: "", size: file.size || 0, url: null, duration: null, peaks: DEFAULT_PEAKS, state: "error", progress: 0, error: "Unsupported audio format. Use MP3, WAV, M4A, OGG, WebM, AAC, or FLAC." });
+        musicQueue.push({ localId, blob: file, fileName: file.name || "track", title: file.name || "Track", contentType: "", size: file.size || 0, url: null, duration: null, peaks: DEFAULT_PEAKS, state: "error", progress: 0, error: "Unsupported audio format. Use MP3, WAV, M4A, OGG, WebM, AAC, or FLAC.", replaceId: null });
         continue;
       }
       if (file.size > info.limits.audioBytes) {
-        musicQueue.push({ localId, blob: file, fileName: file.name || "track", title: file.name || "Track", contentType, size: file.size, url: null, duration: null, peaks: DEFAULT_PEAKS, state: "error", progress: 0, error: `File exceeds ${Math.round(info.limits.audioBytes / (1024 * 1024))} MB.` });
+        musicQueue.push({ localId, blob: file, fileName: file.name || "track", title: file.name || "Track", contentType, size: file.size, url: null, duration: null, peaks: DEFAULT_PEAKS, state: "error", progress: 0, error: `File exceeds ${Math.round(info.limits.audioBytes / (1024 * 1024))} MB.`, replaceId: null });
         continue;
       }
       const url = URL.createObjectURL(file);
       const cleanTitle = (file.name || "Track").replace(/\.[^.]+$/, "").slice(0, 80);
-      const item = { localId, clientUploadId: newUploadId(), blob: file, fileName: file.name || `track-${Date.now()}`, title: cleanTitle, contentType, size: file.size, url, duration: null, peaks: DEFAULT_PEAKS, state: "ready", progress: 0, statusText: "", error: "" };
+      const item = { localId, clientUploadId: newUploadId(), blob: file, fileName: file.name || `track-${Date.now()}`, title: cleanTitle, contentType, size: file.size, url, duration: null, peaks: DEFAULT_PEAKS, state: "ready", progress: 0, statusText: "", error: "", replaceId: null };
       musicQueue.push(item);
       render();
       measureAudio(file, url).then((details) => {
@@ -672,7 +694,7 @@ export function createStudio(root, api, onChange) {
       await uploadWithCloudinary(
         "music",
         item.blob,
-        { fileName: item.fileName, title: item.title, contentType: item.contentType, clientUploadId: item.clientUploadId, duration: item.duration, peaks: item.peaks },
+        { fileName: item.fileName, title: item.title, contentType: item.contentType, replaceId: item.replaceId || null, clientUploadId: item.clientUploadId, duration: item.duration, peaks: item.peaks },
         (st, pct, text) => {
           if (mine !== generation) return;
           item.state = st; item.progress = pct; item.statusText = text || "";
@@ -756,7 +778,14 @@ export function createStudio(root, api, onChange) {
 
   async function saveTimeline() {
     await call("timeline", {
-      photos: (info.photoList || []).map(({ id, at, caption }, idx) => ({ id, at, caption, order: idx }))
+      photos: (info.photoList || []).map(({ id, at, caption, meaningful, displaySeconds }, idx) => ({
+        id,
+        at,
+        caption,
+        order: idx,
+        meaningful: Boolean(meaningful),
+        ...(typeof displaySeconds === "number" && Number.isFinite(displaySeconds) ? { displaySeconds } : {})
+      }))
     });
     editedPhotos = false;
   }
@@ -864,28 +893,55 @@ export function createStudio(root, api, onChange) {
     }
 
     if (item) {
+      const audioPreviewEl = item.url ? el("audio", { controls: true, preload: "metadata", src: item.url }) : null;
+      const previewBtn = audioPreviewEl
+        ? btn("Play preview", () => {
+            if (audioPreviewEl.paused) {
+              for (const other of root.querySelectorAll("audio")) {
+                if (other !== audioPreviewEl) other.pause();
+              }
+              audioPreviewEl.play().catch(() => say("Tap the audio player play icon to preview."));
+            } else {
+              audioPreviewEl.pause();
+            }
+          }, "quiet")
+        : null;
+      if (audioPreviewEl && previewBtn) {
+        audioPreviewEl.onplay = () => { previewBtn.textContent = "Pause preview"; };
+        audioPreviewEl.onpause = () => { previewBtn.textContent = "Play preview"; };
+        audioPreviewEl.onended = () => { previewBtn.textContent = "Play preview"; };
+      }
+
       section.append(
         el("div", { className: "media-saved-card" },
           el("div", { className: "media-saved-meta" },
-            el("strong", { className: "media-name", textContent: item.fileName || title }),
+            el("strong", { className: "media-name", textContent: `${kind === "ringtone" ? "Currently selected: " : ""}${item.fileName || title}` }),
             el("span", {
               className: "media-meta",
               textContent: [shortMime(item.contentType || item.mimeType), item.durationKnown === false ? "" : formatDuration(item.duration), formatBytes(item.size)].filter(Boolean).join(" • ")
             }),
-            el("span", { className: `media-badge ${item.legacyMissing ? "is-error" : "is-done"}`, textContent: item.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
+            el("span", {
+              className: `media-badge ${item.legacyMissing ? "is-error" : "is-done"}`,
+              textContent: item.legacyMissing ? "Needs re-upload" : (kind === "ringtone" ? "Saved to this invitation" : "Uploaded successfully")
+            })
           ),
-          ...(item.url
-            ? [el("audio", { controls: true, preload: "metadata", src: item.url })]
+          ...(audioPreviewEl
+            ? [audioPreviewEl]
             : [el("p", { className: "media-error", textContent: "Older storage item — replace to migrate to Cloudinary." })]),
           el("div", { className: "row" },
+            ...(previewBtn ? [previewBtn] : []),
             btn("Remove", async () => {
               if (uploadingQueue) return;
-              if (await askConfirm(`Remove "${item.fileName || title}"?`, "Remove")) {
+              const promptText = kind === "ringtone"
+                ? `Remove "${item.fileName || title}" and revert to the default soft ringtone?`
+                : `Remove "${item.fileName || title}"?`;
+              if (await askConfirm(promptText, "Remove")) {
                 uploadingQueue = true;
                 try {
+                  if (audioPreviewEl) audioPreviewEl.pause();
                   await call(removeAction);
                   await refreshQuiet();
-                  say(`${title} removed.`);
+                  say(kind === "ringtone" ? "Custom ringtone removed. The default soft ringtone will be used." : `${title} removed.`);
                 } catch (err) {
                   say(`Not removed. ${err.message}`);
                 } finally {
@@ -894,6 +950,15 @@ export function createStudio(root, api, onChange) {
                 }
               }
             }, "", uploadingQueue)
+          )
+        )
+      );
+    } else if (kind === "ringtone") {
+      section.append(
+        el("div", { className: "media-saved-card" },
+          el("div", { className: "media-saved-meta" },
+            el("strong", { className: "media-name", textContent: "Currently selected: Default soft ringtone" }),
+            el("span", { className: "media-meta", textContent: "Built-in gentle phone ring • Plays automatically if no custom ringtone is uploaded." })
           )
         )
       );
@@ -925,8 +990,8 @@ export function createStudio(root, api, onChange) {
 
     const ringtoneSection = renderSingleAudioSection({
       num: 2, title: "Incoming Call Ringtone", kind: "ringtone", item: info.ringtone, removeAction: "removeRingtone",
-      maxLabel: "max 10 MB, up to 90 sec",
-      sub: "Separate ringtone that loops in Stage 2 during the incoming call until she answers or declines."
+      maxLabel: "MP3, WAV, M4A — max 10 MB, up to 90 sec",
+      sub: "Separate ringtone saved for this invitation. It loops during the simulated incoming call until she answers or declines — never mixed with welcome audio, personal voice message, or music."
     });
 
     const voiceSection = renderSingleAudioSection({
@@ -940,7 +1005,7 @@ export function createStudio(root, api, onChange) {
     musicSection.append(
       el("div", { className: "media-section-head" },
         el("h2", { textContent: `4. Music Tracks (${savedMusic.length} of ${maxMusic})` }),
-        el("p", { className: "media-sub", textContent: "Songs played in Stage 5 and softly continuing behind your photos in Stage 6. Separate from your personal voice message." })
+        el("p", { className: "media-sub", textContent: "Plays continuously alongside your photographs in the integrated Music & Memories experience right after your personal voice message." })
       )
     );
     if (savedMusic.length + pendingMusic.length < maxMusic) {
@@ -1001,7 +1066,8 @@ export function createStudio(root, api, onChange) {
                 finally { uploadingQueue = false; render(); }
               }
             }, "", uploadingQueue)
-          )
+          ),
+          picker("Replace track", "audio/*,.mp3,.wav,.m4a,.mp4,.ogg,.opus,.webm,.aac,.flac", false, (f) => queueMusicFiles(f.slice(0, 1), track.id), uploadingQueue)
         ));
       });
       mList.append(btn("Save music order & titles", async () => {
@@ -1019,7 +1085,7 @@ export function createStudio(root, api, onChange) {
     picturesSection.append(
       el("div", { className: "media-section-head" },
         el("h2", { textContent: `5. Photographs (${savedPhotos.length} of ${maxPhotos})` }),
-        el("p", { className: "media-sub", textContent: "Shown one at a time in Stage 6 with smooth transitions, swipe navigation, and your final romantic message (resized to max 2 MB each)." })
+        el("p", { className: "media-sub", textContent: "Appear individually in the integrated Music & Memories experience while music plays. The last photograph in your order is automatically the final photograph before your closing message." })
       )
     );
     if (savedPhotos.length + pendingPhotos.length < maxPhotos) {
@@ -1060,14 +1126,32 @@ export function createStudio(root, api, onChange) {
         savedGrid.append(el("div", { className: "photo-row media-saved-card" },
           ...(photo.url ? [el("img", { src: photo.url, alt: photo.fileName || `Photo ${i + 1}` })] : [el("p", { className: "media-error", textContent: "Older storage item — replace to migrate to Cloudinary." })]),
           el("div", { className: "media-saved-meta" },
-            el("strong", { className: "media-name", textContent: `${i + 1}. ${photo.fileName || `Photo ${i + 1}`}` }),
+            el("strong", { className: "media-name", textContent: `${i + 1}. ${photo.fileName || `Photo ${i + 1}`}${i === savedPhotos.length - 1 ? " · Final photograph" : ""}` }),
             el("span", { className: "media-meta", textContent: [shortMime(photo.contentType || photo.mimeType), formatBytes(photo.size)].filter(Boolean).join(" • ") }),
-            el("span", { className: `media-badge ${photo.legacyMissing ? "is-error" : "is-done"}`, textContent: photo.legacyMissing ? "Needs re-upload" : "Uploaded successfully" })
+            el("span", { className: `media-badge ${photo.legacyMissing ? "is-error" : "is-done"}`, textContent: photo.legacyMissing ? "Needs re-upload" : (i === savedPhotos.length - 1 ? "Final moment" : "Uploaded successfully") })
           ),
           el("label", { textContent: "Caption" }, el("input", { value: photo.caption || "", maxLength: info.limits.caption, oninput: (e) => { photo.caption = e.target.value; editedPhotos = true; } })),
+          ...(i < savedPhotos.length - 1
+            ? [el("label", { textContent: "Display pacing" },
+                el("select", {
+                  onchange: (e) => { photo.meaningful = e.target.value === "meaningful"; editedPhotos = true; }
+                },
+                  el("option", { value: "normal", textContent: "Normal moment (8 sec)", selected: !photo.meaningful }),
+                  el("option", { value: "meaningful", textContent: "Meaningful moment (11 sec)", selected: Boolean(photo.meaningful) })
+                )
+              )]
+            : [el("p", { className: "media-meta", textContent: "Stays visible longer (14 sec) before revealing your final romantic message." })]
+          ),
           el("div", { className: "row" },
             btn("↑ Earlier", () => { moveItem(info.photoList, i, -1, (a, b) => { [a.at, b.at] = [b.at, a.at]; }); editedPhotos = true; say("Order changed. Save picture details to apply."); }, "", uploadingQueue || i === 0),
             btn("↓ Later", () => { moveItem(info.photoList, i, 1, (a, b) => { [a.at, b.at] = [b.at, a.at]; }); editedPhotos = true; say("Order changed. Save picture details to apply."); }, "", uploadingQueue || i === savedPhotos.length - 1),
+            ...(i < savedPhotos.length - 1 ? [btn("Make final", () => {
+              const [picked] = info.photoList.splice(i, 1);
+              info.photoList.push(picked);
+              editedPhotos = true;
+              say(`"${picked.fileName || `Photo ${i + 1}`}" moved to the final moment. Save picture captions & order to apply.`);
+              render();
+            }, "", uploadingQueue)] : []),
             btn("Remove", async () => {
               if (uploadingQueue) return;
               if (await askConfirm(`Remove "${photo.fileName || `Photo ${i + 1}`}"?`, "Remove")) {

@@ -231,74 +231,83 @@ export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePl
   };
 }
 
-// ─── STAGE 5 + STAGE 6 PERSISTENT MUSIC EXPERIENCE ───
-export function createMusicExperience({ root, miniRoot, onContinue = () => {}, beforePlay = () => {} } = {}) {
-  root.innerHTML = `
-    <div class="stage-card music-card">
-      <p class="track-counter" data-counter>Track 1 of 1</p>
-      <h2 class="track-title" data-title>Music</h2>
-      <div class="seek-row">
-        <span data-elapsed>0:00</span>
-        <input type="range" class="seek-bar" data-seek min="0" max="100" step="0.1" value="0" aria-label="Music progress">
-        <span data-total>0:00</span>
-      </div>
-      <p class="play-status" role="status" data-status></p>
-      <div class="music-controls">
-        <button type="button" class="quiet icon-btn" data-prev aria-label="Previous track">‹</button>
-        <button type="button" class="gold" data-play>Play</button>
-        <button type="button" class="quiet icon-btn" data-next aria-label="Next track">›</button>
-        <button type="button" class="quiet" data-replay>Replay</button>
-      </div>
-      <button type="button" class="gold" data-retry hidden>Retry track</button>
-      <label class="volume">Volume <input type="range" data-vol min="0" max="1" step="0.05" value="0.9"></label>
-      <ul class="track-list" data-list></ul>
-      <button type="button" class="gold continue-stage-btn" data-continue>Continue to Photos →</button>
-    </div>`;
+// Configurable timing defaults for the integrated Memory Theatre (milliseconds).
+export const MEMORY_TIMING = {
+  introMs: 3600,
+  normalPhotoMs: 8000,      // ~7–10s for standard photographs
+  meaningfulPhotoMs: 11000, // ~10–12s for meaningful photographs
+  finalPhotoMs: 14000,      // final photograph stays visible longer before revealing closing note
+  tickMs: 100
+};
+
+// ─── INTEGRATED PERSISTENT MUSIC PLAYER (SINGLE AUDIO INSTANCE) ───
+export function createMusicExperience({ root, miniRoot, loop = false, beforePlay = () => {}, onContinue = () => {} } = {}) {
+  if (root) {
+    root.innerHTML = "";
+  }
 
   miniRoot.innerHTML = `
-    <div class="mini-music-bar" data-mini hidden>
+    <div class="mini-music-bar integrated-music-bar" data-mini hidden>
       <div class="mini-top-row">
         <div class="mini-info">
-          <span class="mini-label" data-mini-label>♪ Playing softly</span>
+          <span class="mini-label" data-mini-label>Soundtrack</span>
           <strong class="mini-title" data-mini-title>Music</strong>
         </div>
         <div class="mini-actions">
-          <button type="button" class="quiet mini-btn" data-mini-toggle aria-label="Pause or resume music">Pause</button>
-          <button type="button" class="quiet mini-btn" data-mini-next aria-label="Next track">›</button>
-          <button type="button" class="quiet mini-btn" data-mini-stop aria-label="Stop music">Stop</button>
+          <button type="button" class="quiet mini-btn mini-icon-btn" data-mini-prev aria-label="Previous track">‹</button>
+          <button type="button" class="gold mini-btn mini-play-btn" data-mini-toggle aria-label="Play or pause music">Play</button>
+          <button type="button" class="quiet mini-btn mini-icon-btn" data-mini-next aria-label="Next track">›</button>
         </div>
+      </div>
+      <div class="mini-seek-row">
+        <span data-mini-elapsed>0:00</span>
+        <input type="range" class="mini-seek-bar" data-mini-seek min="0" max="100" step="0.1" value="0" aria-label="Music playback progress">
+        <span data-mini-total>0:00</span>
       </div>
       <div class="mini-bottom-row">
         <label class="mini-volume">
-          <span>Vol</span>
-          <input type="range" data-mini-vol min="0" max="1" step="0.05" value="0.9" aria-label="Background music volume">
+          <span>Volume</span>
+          <input type="range" data-mini-vol min="0" max="1" step="0.05" value="0.65" aria-label="Music volume">
         </label>
-        <p class="mini-status" data-mini-status role="status" hidden></p>
+        <div class="mini-secondary-actions">
+          <button type="button" class="quiet mini-text-btn" data-mini-replay hidden>Replay</button>
+          <button type="button" class="quiet mini-text-btn" data-mini-retry hidden>Retry</button>
+        </div>
       </div>
+      <p class="mini-status" data-mini-status role="status" hidden></p>
     </div>`;
 
-  const q = (s) => root.querySelector(s);
   const mq = (s) => miniRoot.querySelector(s);
   const audio = new Audio();
   audio.preload = "auto";
   audio.playsInline = true;
-  audio.volume = 0.9;
+  audio.volume = 0.65;
 
-  const counterEl = q("[data-counter]"), titleEl = q("[data-title]"), statusEl = q("[data-status]");
-  const seek = q("[data-seek]"), elapsedEl = q("[data-elapsed]"), totalEl = q("[data-total]");
-  const prevBtn = q("[data-prev]"), playBtn = q("[data-play]"), nextBtn = q("[data-next]");
-  const replayBtn = q("[data-replay]"), retryBtn = q("[data-retry]"), volInput = q("[data-vol]");
-  const listEl = q("[data-list]"), continueBtn = q("[data-continue]");
+  const miniBar = mq("[data-mini]");
+  const miniTitle = mq("[data-mini-title]");
+  const miniLabel = mq("[data-mini-label]");
+  const miniPrev = mq("[data-mini-prev]");
+  const miniToggle = mq("[data-mini-toggle]");
+  const miniNext = mq("[data-mini-next]");
+  const miniSeek = mq("[data-mini-seek]");
+  const miniElapsed = mq("[data-mini-elapsed]");
+  const miniTotal = mq("[data-mini-total]");
+  const miniVol = mq("[data-mini-vol]");
+  const miniReplay = mq("[data-mini-replay]");
+  const miniRetry = mq("[data-mini-retry]");
+  const miniStatus = mq("[data-mini-status]");
 
-  const miniBar = mq("[data-mini]"), miniTitle = mq("[data-mini-title]"), miniLabel = mq("[data-mini-label]");
-  const miniToggle = mq("[data-mini-toggle]"), miniNext = mq("[data-mini-next]"), miniStop = mq("[data-mini-stop]");
-  const miniVol = mq("[data-mini-vol]"), miniStatus = mq("[data-mini-status]");
-
-  let tracks = [], index = 0, seeking = false, alive = true, backgroundMode = false, failedTrack = false;
+  let tracks = [];
+  let index = 0;
+  let seeking = false;
+  let alive = true;
+  let visible = false;
+  let failedTrack = false;
+  let completedAll = false;
+  let autoplayBlocked = false;
   let fadeTimer = null;
 
   const say = (t) => {
-    statusEl.textContent = t;
     if (miniStatus) {
       miniStatus.textContent = t;
       miniStatus.hidden = !t;
@@ -306,72 +315,66 @@ export function createMusicExperience({ root, miniRoot, onContinue = () => {}, b
   };
   const current = () => tracks[index] || null;
 
-  function renderList() {
-    listEl.textContent = "";
-    tracks.forEach((tr, i) => {
-      const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = `track-item${i === index ? " is-active" : ""}`;
-      btn.textContent = `${i + 1}. ${tr.title || tr.fileName || `Track ${i + 1}`}`;
-      btn.onclick = () => selectTrack(i, true);
-      li.append(btn);
-      listEl.append(li);
-    });
-  }
-
   function updateHeader() {
     const tr = current();
     if (!tr) {
-      counterEl.textContent = "No music tracks uploaded";
-      titleEl.textContent = "Music Experience";
       miniTitle.textContent = "";
       miniBar.hidden = true;
-      prevBtn.disabled = true; nextBtn.disabled = true; playBtn.disabled = true; replayBtn.disabled = true;
       return;
     }
     const label = tr.title || tr.fileName || `Track ${index + 1}`;
-    counterEl.textContent = `Track ${index + 1} of ${tracks.length}`;
-    titleEl.textContent = label;
     miniTitle.textContent = label;
-    miniBar.hidden = !backgroundMode || !tracks.length;
-    prevBtn.disabled = tracks.length <= 1 || index === 0;
-    nextBtn.disabled = tracks.length <= 1 || index >= tracks.length - 1;
+    miniBar.hidden = !visible || !tracks.length;
+    miniPrev.disabled = tracks.length <= 1 || index === 0;
+    miniNext.disabled = tracks.length <= 1 || index >= tracks.length - 1;
+    miniPrev.hidden = tracks.length <= 1;
     miniNext.hidden = tracks.length <= 1;
-    playBtn.disabled = false; replayBtn.disabled = false;
-    renderList();
   }
 
   function syncVolumeInputs(val) {
-    const formatted = String(Math.max(0, Math.min(1, val)).toFixed(2));
-    volInput.value = formatted;
-    if (miniVol) miniVol.value = formatted;
+    const clamped = Math.max(0, Math.min(1, Number(val)));
+    if (miniVol) miniVol.value = String(clamped.toFixed(2));
   }
 
   function syncUi() {
     const cur = audio.currentTime || 0;
     const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (current()?.duration || 0);
-    if (!seeking) seek.value = dur > 0 ? String(Math.min(100, (cur / dur) * 100)) : "0";
-    elapsedEl.textContent = formatClock(cur);
-    totalEl.textContent = formatClock(dur);
-    const label = audio.paused ? "Play" : "Pause";
-    playBtn.textContent = label;
-    miniToggle.textContent = audio.paused ? "Play" : "Pause";
-    if (miniLabel) {
-      miniLabel.textContent = audio.paused
-        ? (cur > 0 ? "Paused" : "♪ Soundtrack ready")
-        : "♪ Playing softly";
+    if (!seeking) miniSeek.value = dur > 0 ? String(Math.min(100, (cur / dur) * 100)) : "0";
+    miniElapsed.textContent = formatClock(cur);
+    miniTotal.textContent = formatClock(dur);
+
+    const trackMeta = tracks.length > 1 ? ` · ${index + 1}/${tracks.length}` : "";
+    if (completedAll && audio.paused) {
+      miniLabel.textContent = `Soundtrack complete${trackMeta}`;
+      miniToggle.textContent = "Play";
+      miniReplay.hidden = false;
+    } else if (autoplayBlocked && audio.paused) {
+      miniLabel.textContent = `Ready to play${trackMeta}`;
+      miniToggle.textContent = "Play music";
+      miniReplay.hidden = true;
+    } else if (audio.paused) {
+      miniLabel.textContent = `${cur > 0 ? "Paused" : "Soundtrack"}${trackMeta}`;
+      miniToggle.textContent = cur > 0 ? "Resume" : "Play";
+      miniReplay.hidden = true;
+    } else {
+      miniLabel.textContent = `Now playing${trackMeta}`;
+      miniToggle.textContent = "Pause";
+      miniReplay.hidden = true;
     }
   }
 
   function loadCurrentSource(autoPlay = false) {
     const tr = current();
     failedTrack = false;
-    retryBtn.hidden = true;
+    completedAll = false;
+    autoplayBlocked = false;
+    miniRetry.hidden = true;
     if (!tr?.url) {
       failedTrack = true;
-      say("This music track couldn’t be loaded. Please try again.");
-      retryBtn.hidden = false;
+      miniRetry.hidden = false;
+      say("This music track couldn’t be loaded. Check your connection and tap Retry.");
+      updateHeader();
+      syncUi();
       return;
     }
     if (audio.src !== tr.url) {
@@ -385,30 +388,40 @@ export function createMusicExperience({ root, miniRoot, onContinue = () => {}, b
 
   async function playCurrent() {
     const tr = current();
-    if (!tr?.url) return;
+    if (!tr?.url) return false;
     beforePlay();
-    if (audio.src !== tr.url) audio.src = tr.url;
+    if (audio.src !== tr.url) {
+      audio.src = tr.url;
+      audio.load?.();
+    }
     failedTrack = false;
-    retryBtn.hidden = true;
+    completedAll = false;
+    miniRetry.hidden = true;
     try {
       await audio.play();
+      autoplayBlocked = false;
       say("");
+      syncUi();
+      return true;
     } catch (err) {
       if (err?.name === "NotAllowedError") {
-        say("Tap Play to listen to this track.");
+        autoplayBlocked = true;
+        say("Tap Play music to start the soundtrack while watching your photographs.");
       } else {
         failedTrack = true;
-        retryBtn.hidden = false;
-        say("This track could not play right now. Check your internet and tap Retry track.");
+        miniRetry.hidden = false;
+        say("This track could not play right now. Check your internet and tap Retry.");
       }
+      syncUi();
+      return false;
     }
-    syncUi();
   }
 
-  function selectTrack(nextIdx, autoPlay = true) {
+  function selectTrack(nextIdx, autoPlay = !audio.paused) {
     if (nextIdx < 0 || nextIdx >= tracks.length) return;
     index = nextIdx;
     audio.currentTime = 0;
+    say("");
     loadCurrentSource(autoPlay);
   }
 
@@ -418,6 +431,7 @@ export function createMusicExperience({ root, miniRoot, onContinue = () => {}, b
     const steps = 12;
     let step = 0;
     fadeTimer = setInterval(() => {
+      if (!alive) { clearInterval(fadeTimer); fadeTimer = null; return; }
       step++;
       const val = start + ((target - start) * step) / steps;
       audio.volume = Math.max(0, Math.min(1, val));
@@ -426,100 +440,120 @@ export function createMusicExperience({ root, miniRoot, onContinue = () => {}, b
     }, 60);
   }
 
-  const handleVolumeInput = (val) => {
-    if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
-    const clamped = Math.max(0, Math.min(1, Number(val)));
-    audio.volume = clamped;
-    syncVolumeInputs(clamped);
-  };
-
   audio.ontimeupdate = syncUi;
   audio.onloadedmetadata = syncUi;
-  audio.onplaying = () => { failedTrack = false; retryBtn.hidden = true; say(""); syncUi(); };
+  audio.onplaying = () => {
+    failedTrack = false;
+    completedAll = false;
+    autoplayBlocked = false;
+    miniRetry.hidden = true;
+    say("");
+    syncUi();
+  };
   audio.onpause = syncUi;
   audio.onerror = () => {
     if (!alive || !audio.getAttribute("src")) return;
     failedTrack = true;
-    retryBtn.hidden = false;
-    say("This track failed to load. Check your connection and tap Retry track — it will not be skipped.");
+    miniRetry.hidden = false;
+    say("This track failed to load. Tap Retry — it will not be skipped automatically.");
     syncUi();
   };
   audio.onended = () => {
-    // Never skip past a failed track; advance sequentially only when a real playback ends.
     if (failedTrack) return;
     if (index < tracks.length - 1) {
       selectTrack(index + 1, true);
-    } else if (backgroundMode) {
-      // Loop softly from Track 1 during photo gallery if she wants music while browsing.
+    } else if (loop) {
       selectTrack(0, true);
     } else {
-      say("All tracks finished. Replay anytime or continue to your photos.");
+      completedAll = true;
+      say("All music tracks finished. Replay anytime while enjoying your memories.");
       syncUi();
     }
   };
 
-  playBtn.onclick = () => (audio.paused ? playCurrent() : audio.pause());
-  prevBtn.onclick = () => selectTrack(Math.max(0, index - 1), !audio.paused);
-  nextBtn.onclick = () => selectTrack(Math.min(tracks.length - 1, index + 1), !audio.paused);
-  replayBtn.onclick = () => { audio.currentTime = 0; playCurrent(); };
-  retryBtn.onclick = () => { audio.src = current()?.url || ""; audio.load?.(); playCurrent(); };
-  seek.oninput = () => { seeking = true; };
-  seek.onchange = () => {
+  miniToggle.onclick = () => {
+    if (completedAll) {
+      selectTrack(0, true);
+      return;
+    }
+    if (audio.paused) playCurrent();
+    else audio.pause();
+  };
+  miniPrev.onclick = () => selectTrack(Math.max(0, index - 1), !audio.paused);
+  miniNext.onclick = () => selectTrack(Math.min(tracks.length - 1, index + 1), !audio.paused);
+  miniReplay.onclick = () => selectTrack(0, true);
+  miniRetry.onclick = () => {
+    const tr = current();
+    if (!tr?.url) return;
+    audio.src = tr.url;
+    audio.load?.();
+    playCurrent();
+  };
+  miniSeek.oninput = () => { seeking = true; };
+  miniSeek.onchange = () => {
     const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (current()?.duration || 0);
-    if (dur > 0) audio.currentTime = (Number(seek.value) / 100) * dur;
+    if (dur > 0) audio.currentTime = (Number(miniSeek.value) / 100) * dur;
     seeking = false;
     syncUi();
   };
-  volInput.oninput = () => handleVolumeInput(volInput.value);
-  if (miniVol) miniVol.oninput = () => handleVolumeInput(miniVol.value);
-  continueBtn.onclick = () => onContinue();
-
-  miniToggle.onclick = () => (audio.paused ? playCurrent() : audio.pause());
-  miniNext.onclick = () => selectTrack((index + 1) % tracks.length, true);
-  miniStop.onclick = () => { audio.pause(); audio.currentTime = 0; syncUi(); };
+  miniVol.oninput = () => {
+    if (fadeTimer) { clearInterval(fadeTimer); fadeTimer = null; }
+    audio.volume = Math.max(0, Math.min(1, Number(miniVol.value)));
+    syncVolumeInputs(audio.volume);
+  };
 
   return {
     load(list = []) {
-      tracks = Array.isArray(list) ? list.filter((t) => t?.url) : [];
-      index = Math.min(index, Math.max(0, tracks.length - 1));
+      const nextTracks = Array.isArray(list) ? list.filter((t) => t?.url) : [];
+      const curUrl = current()?.url;
+      tracks = nextTracks;
       if (!tracks.length) {
         updateHeader();
-        say("No music tracks were added. Continue below to view your photos.");
-        seek.disabled = true;
         return;
       }
-      seek.disabled = false;
+      index = Math.min(index, tracks.length - 1);
+      syncVolumeInputs(audio.volume);
       updateHeader();
-      // Only initialize source if not already playing this track URL (prevents restart on revisit).
-      if (!audio.getAttribute("src")) loadCurrentSource(false);
+      // Preserve current playing audio instance and position when list matches.
+      if (!audio.getAttribute("src") || (curUrl && curUrl !== tracks[index]?.url)) {
+        loadCurrentSource(false);
+      } else {
+        syncUi();
+      }
     },
     hasTracks: () => tracks.length > 0,
-    enterBackgroundMode() {
-      backgroundMode = true;
+    play: () => playCurrent(),
+    enterBackgroundMode({ autoPlay = false } = {}) {
+      visible = true;
       miniBar.hidden = tracks.length === 0;
       syncVolumeInputs(audio.volume);
       updateHeader();
-      if (tracks.length > 0 && !audio.paused && audio.volume > 0.45) {
-        fadeVolumeTo(0.42);
+      if (autoPlay && tracks.length > 0 && audio.paused && !completedAll) {
+        playCurrent();
+      } else if (tracks.length > 0 && !audio.paused && audio.volume > 0.7) {
+        fadeVolumeTo(0.65);
       }
       syncUi();
     },
     leaveBackgroundMode() {
-      backgroundMode = false;
+      visible = false;
       miniBar.hidden = true;
     },
     pause() { audio.pause(); },
-    stop() { audio.pause(); audio.currentTime = 0; },
+    stop() { audio.pause(); audio.currentTime = 0; completedAll = false; syncUi(); },
+    isPlaying: () => !audio.paused,
     destroy() {
       alive = false;
       if (fadeTimer) clearInterval(fadeTimer);
-      audio.pause(); audio.removeAttribute("src");
-      root.textContent = ""; miniRoot.textContent = "";
+      audio.pause();
+      audio.removeAttribute("src");
+      if (root) root.textContent = "";
+      miniRoot.textContent = "";
     }
   };
 }
 
-// ─── STAGE 6: CINEMATIC MEMORY THEATRE (ONE PHOTOGRAPH AT A TIME) ───
+// ─── INTEGRATED CINEMATIC MEMORY THEATRE (INDEPENDENT AUTO PRESENTATION) ───
 const THEATRE_INTRO_TEXT =
   "Some moments are too special to be forgotten. And some memories deserve to be experienced again.";
 
@@ -527,8 +561,16 @@ const REVEAL_VARIANTS = ["is-variant-fade", "is-variant-dissolve", "is-variant-f
 
 export function createPhotoGallery(
   root,
-  { photos = [], videos = [], finalMessage = "", showIntro = true, onVideoPlay = () => {} } = {}
+  {
+    photos = [],
+    videos = [],
+    finalMessage = "",
+    showIntro = true,
+    timing = {},
+    onVideoPlay = () => {}
+  } = {}
 ) {
+  const cfg = { ...MEMORY_TIMING, ...timing };
   const validPhotos = Array.isArray(photos) ? photos.filter((p) => p?.url) : [];
   const validVideos = Array.isArray(videos) ? videos.filter((v) => v?.url) : [];
   const trimmedFinal = String(finalMessage || "").trim();
@@ -545,10 +587,28 @@ export function createPhotoGallery(
   let finalTimer = null;
   let captionTimer = null;
   let sweepTimer = null;
+  let autoTimer = null;
+  let currentDurationMs = cfg.normalPhotoMs;
+  let remainingMs = cfg.normalPhotoMs;
+  let photoPaused = false;      // independent from music playback!
+  let currentPhotoFailed = false;
+  let currentPhotoLoaded = false;
+  let closingShown = false;
   let touchStartX = null;
   let touchStartY = null;
   let lightboxOpen = false;
   let alive = true;
+
+  const durationForPhoto = (p, index) => {
+    const isFinal = index === validPhotos.length - 1;
+    if (typeof p?.displaySeconds === "number" && Number.isFinite(p.displaySeconds)) {
+      const customMs = Math.max(4, Math.min(30, p.displaySeconds)) * 1000;
+      return isFinal ? Math.max(customMs, cfg.finalPhotoMs) : customMs;
+    }
+    if (isFinal) return cfg.finalPhotoMs;
+    if (p?.meaningful) return cfg.meaningfulPhotoMs;
+    return cfg.normalPhotoMs;
+  };
 
   const starMarkup = [
     [8, 12, 2.2, 0],
@@ -601,7 +661,7 @@ export function createPhotoGallery(
               <span class="theatre-loader" data-loader aria-hidden="true">
                 <span class="theatre-loader-shimmer"></span>
               </span>
-              <img class="theatre-img" data-img alt="Memory photograph" referrerpolicy="no-referrer" decoding="async">
+              <img class="theatre-img" data-img alt="Memory photograph" referrerpolicy="no-referrer" decoding="async" loading="eager">
               <span class="theatre-sweep" aria-hidden="true"></span>
             </button>
             <div class="theatre-error" data-error hidden>
@@ -610,13 +670,22 @@ export function createPhotoGallery(
             </div>
           </div>
 
+          <div class="theatre-progress-track" data-progress-track aria-hidden="true">
+            <span class="theatre-progress-fill" data-progress-fill></span>
+          </div>
+
           <p class="theatre-caption" data-caption hidden></p>
           <p class="theatre-zoom-hint" data-zoom-hint aria-hidden="true">Tap photograph to view larger</p>
 
           <div class="theatre-nav" data-nav>
-            <button type="button" class="quiet theatre-nav-btn" data-prev aria-label="Previous photograph">← Previous</button>
-            <div class="theatre-dots" data-dots aria-label="Choose a photograph"></div>
+            <button type="button" class="quiet theatre-nav-btn" data-prev aria-label="Previous photograph">← Prev</button>
+            <button type="button" class="quiet theatre-pause-btn" data-photo-toggle aria-pressed="false" aria-label="Pause automatic photograph transitions">Pause photos</button>
             <button type="button" class="quiet theatre-nav-btn" data-next aria-label="Next photograph">Next →</button>
+          </div>
+
+          <div class="theatre-dots-row">
+            <div class="theatre-dots" data-dots aria-label="Choose a photograph"></div>
+            <button type="button" class="quiet theatre-closing-trigger" data-reveal-closing hidden>View closing note</button>
           </div>
         </div>
 
@@ -657,9 +726,13 @@ export function createPhotoGallery(
   const imgEl = q("[data-img]");
   const errorEl = q("[data-error]");
   const retryPhotoBtn = q("[data-retry-photo]");
+  const progressTrack = q("[data-progress-track]");
+  const progressFill = q("[data-progress-fill]");
   const captionEl = q("[data-caption]");
   const zoomHintEl = q("[data-zoom-hint]");
+  const photoToggleBtn = q("[data-photo-toggle]");
   const dotsEl = q("[data-dots]");
+  const revealClosingBtn = q("[data-reveal-closing]");
   const prevBtn = q("[data-prev]");
   const nextBtn = q("[data-next]");
   const finalCard = q("[data-final-card]");
@@ -676,6 +749,87 @@ export function createPhotoGallery(
   const lbCounter = q("[data-lb-counter]");
 
   const clearTimer = (t) => { if (t) clearTimeout(t); return null; };
+  const stopAutoLoop = () => {
+    if (autoTimer) {
+      clearInterval(autoTimer);
+      autoTimer = null;
+    }
+  };
+
+  function updateProgressBar() {
+    if (!progressFill) return;
+    if (!validPhotos.length || currentDurationMs <= 0) {
+      progressFill.style.transform = "scaleX(0)";
+      return;
+    }
+    const elapsed = Math.max(0, currentDurationMs - remainingMs);
+    const ratio = Math.max(0, Math.min(1, elapsed / currentDurationMs));
+    progressFill.style.transform = `scaleX(${ratio.toFixed(4)})`;
+  }
+
+  function syncPauseButton() {
+    const isFinalAndDone = idx === validPhotos.length - 1 && (closingShown || !trimmedFinal);
+    if (validPhotos.length <= 1 && (!trimmedFinal || closingShown)) {
+      photoToggleBtn.hidden = true;
+      progressTrack.hidden = true;
+      return;
+    }
+    photoToggleBtn.hidden = false;
+    progressTrack.hidden = isFinalAndDone || currentPhotoFailed;
+    photoToggleBtn.setAttribute("aria-pressed", String(photoPaused));
+    photoToggleBtn.textContent = photoPaused ? "Resume photos" : "Pause photos";
+    photoToggleBtn.setAttribute(
+      "aria-label",
+      photoPaused ? "Resume automatic photograph transitions" : "Pause automatic photograph transitions"
+    );
+    photoToggleBtn.disabled = isFinalAndDone;
+  }
+
+  function revealClosingMessage() {
+    finalTimer = clearTimer(finalTimer);
+    if (!trimmedFinal) return;
+    closingShown = true;
+    finalCard.hidden = false;
+    finalText.textContent = trimmedFinal;
+    revealClosingBtn.hidden = true;
+    requestAnimationFrame(() => finalCard.classList.add("is-revealed"));
+    stopAutoLoop();
+    remainingMs = 0;
+    updateProgressBar();
+    syncPauseButton();
+  }
+
+  function startAutoLoop() {
+    stopAutoLoop();
+    if (!alive || !introDone || photoPaused || lightboxOpen || currentPhotoFailed || !currentPhotoLoaded) return;
+    if (!validPhotos.length) return;
+    const isFinal = idx === validPhotos.length - 1;
+    if (isFinal && (closingShown || !trimmedFinal)) return;
+
+    autoTimer = setInterval(() => {
+      if (!alive || !introDone || photoPaused || lightboxOpen || currentPhotoFailed || !currentPhotoLoaded) {
+        stopAutoLoop();
+        return;
+      }
+      remainingMs = Math.max(0, remainingMs - cfg.tickMs);
+      updateProgressBar();
+      if (remainingMs <= 0) {
+        stopAutoLoop();
+        if (idx < validPhotos.length - 1) {
+          show(idx + 1, { resetTimer: true });
+        } else {
+          // Final photograph completed its extended moment — reveal closing note without looping!
+          revealClosingMessage();
+        }
+      }
+    }, cfg.tickMs);
+  }
+
+  function resetPhotoTimer(targetIdx) {
+    currentDurationMs = durationForPhoto(validPhotos[targetIdx], targetIdx);
+    remainingMs = currentDurationMs;
+    updateProgressBar();
+  }
 
   function preloadNeighbor(targetIdx) {
     if (targetIdx < 0 || targetIdx >= validPhotos.length) return;
@@ -701,8 +855,9 @@ export function createPhotoGallery(
   }
 
   function openLightbox() {
-    if (!validPhotos.length || errorEl.hidden === false || !imgEl.getAttribute("src")) return;
+    if (!validPhotos.length || currentPhotoFailed || !imgEl.getAttribute("src")) return;
     lightboxOpen = true;
+    stopAutoLoop(); // pauses automatic photo transition while zoomed, keeps music playing!
     lightboxEl.hidden = false;
     updateLightboxContent();
     requestAnimationFrame(() => lightboxEl.classList.add("is-open"));
@@ -721,6 +876,7 @@ export function createPhotoGallery(
       }, 240);
     }
     frameEl.focus?.({ preventScroll: true });
+    if (!photoPaused) startAutoLoop();
   }
 
   function updateFinalState(isFinal) {
@@ -730,46 +886,50 @@ export function createPhotoGallery(
     finalLabelEl.hidden = !isFinal || validPhotos.length <= 1;
 
     if (!trimmedFinal) {
+      closingShown = false;
       finalCard.hidden = true;
       finalCard.classList.remove("is-revealed");
+      revealClosingBtn.hidden = true;
       return;
     }
 
     if (isFinal) {
-      finalCard.hidden = false;
-      finalText.textContent = trimmedFinal;
-      finalCard.classList.remove("is-revealed");
-      const delay = prefersReduced ? 0 : 900;
-      finalTimer = setTimeout(() => {
-        if (!alive) return;
-        finalCard.classList.add("is-revealed");
-      }, delay);
+      revealClosingBtn.hidden = closingShown;
+      if (!closingShown) {
+        finalCard.classList.remove("is-revealed");
+        finalCard.hidden = true;
+      }
     } else {
+      closingShown = false;
       finalCard.classList.remove("is-revealed");
       finalCard.hidden = true;
+      revealClosingBtn.hidden = true;
     }
   }
 
-  function show(nextIdx, { forceReload = false } = {}) {
+  function show(nextIdx, { forceReload = false, resetTimer = true } = {}) {
     if (!validPhotos.length) return;
     const clamped = Math.max(0, Math.min(validPhotos.length - 1, nextIdx));
-    if (!forceReload && clamped === idx && activeUrl === validPhotos[clamped].url) {
+    if (!forceReload && clamped === idx && activeUrl === validPhotos[clamped].url && !resetTimer) {
       updateFinalState(clamped === validPhotos.length - 1);
+      syncPauseButton();
       return;
     }
 
+    stopAutoLoop();
     const token = ++loadToken;
     const p = validPhotos[clamped];
     const isFinal = clamped === validPhotos.length - 1;
     const previousValidUrl = activeUrl && activeUrl !== p.url ? activeUrl : prevUrl;
 
     idx = clamped;
+    currentPhotoFailed = false;
+    currentPhotoLoaded = false;
     errorEl.hidden = true;
     frameEl.hidden = false;
     loaderEl.hidden = false;
     zoomHintEl.classList.remove("is-visible");
 
-    // Subtle blurred echo of the previous photograph behind the floating frame.
     if (previousValidUrl) {
       prevUrl = previousValidUrl;
       echoImg.hidden = false;
@@ -777,20 +937,17 @@ export function createPhotoGallery(
       requestAnimationFrame(() => echoImg.classList.add("is-visible"));
     }
 
-    // Rotate subtle compositor-only reveal transitions (slower/emotional on final photo).
     for (const v of REVEAL_VARIANTS) frameEl.classList.remove(v);
     frameEl.classList.add(REVEAL_VARIANTS[clamped % REVEAL_VARIANTS.length]);
     frameEl.classList.remove("is-loaded", "is-sweeping");
     imgEl.classList.remove("is-visible");
 
-    // Caption resets smoothly and fades in gently below the frame.
     captionTimer = clearTimer(captionTimer);
     captionEl.classList.remove("is-visible");
     const cap = String(p.caption || "").trim();
     captionEl.textContent = cap;
     captionEl.hidden = !cap;
 
-    // Navigation & counter updates (strictly recipient-controlled, never wraps past final photo).
     counterEl.textContent = `${clamped + 1} / ${validPhotos.length}`;
     prevBtn.disabled = clamped === 0;
     nextBtn.disabled = clamped === validPhotos.length - 1;
@@ -800,15 +957,19 @@ export function createPhotoGallery(
       dot.setAttribute("aria-current", i === clamped ? "true" : "false");
     });
 
+    if (clamped !== validPhotos.length - 1) closingShown = false;
+    resetPhotoTimer(clamped);
     updateFinalState(isFinal);
+    syncPauseButton();
     if (lightboxOpen) updateLightboxContent();
 
-    // Load target photo safely without stale race conditions.
     const loader = new Image();
     loader.referrerPolicy = "no-referrer";
     loader.onload = () => {
       if (!alive || token !== loadToken) return;
       activeUrl = p.url;
+      currentPhotoLoaded = true;
+      currentPhotoFailed = false;
       imgEl.src = p.url;
       imgEl.alt = cap || `Memory photograph ${clamped + 1}`;
       loaderEl.hidden = true;
@@ -821,7 +982,7 @@ export function createPhotoGallery(
         if (!prefersReduced) {
           sweepTimer = clearTimer(sweepTimer);
           frameEl.classList.add("is-sweeping");
-          sweepTimer = setTimeout(() => frameEl.classList.remove("is-sweeping"), isFinal ? 1300 : 950);
+          sweepTimer = setTimeout(() => frameEl.classList.remove("is-sweeping"), isFinal ? 1400 : 950);
         }
         if (cap) {
           captionTimer = setTimeout(() => {
@@ -829,17 +990,22 @@ export function createPhotoGallery(
           }, prefersReduced ? 0 : 280);
         }
       });
-      // Quietly preload adjacent photographs.
       preloadNeighbor(clamped + 1);
       preloadNeighbor(clamped - 1);
+      syncPauseButton();
+      if (introDone && !photoPaused && !lightboxOpen) startAutoLoop();
     };
     loader.onerror = () => {
       if (!alive || token !== loadToken) return;
       loaderEl.hidden = true;
+      currentPhotoLoaded = false;
+      currentPhotoFailed = true;
+      stopAutoLoop();
       imgEl.removeAttribute("src");
       frameEl.hidden = true;
       errorEl.hidden = false;
       zoomHintEl.classList.remove("is-visible");
+      syncPauseButton();
     };
     loader.src = p.url;
   }
@@ -856,8 +1022,9 @@ export function createPhotoGallery(
       introEl.hidden = true;
       introEl.classList.remove("is-exiting");
       contentEl.classList.add("is-visible");
+      if (currentPhotoLoaded && !photoPaused && !lightboxOpen) startAutoLoop();
     }, hideDelay);
-    if (validPhotos.length > 0 && !activeUrl) show(0);
+    if (validPhotos.length > 0 && !activeUrl) show(0, { resetTimer: true });
   }
 
   function startIntroIfNeeded() {
@@ -865,15 +1032,23 @@ export function createPhotoGallery(
       introDone = true;
       introEl.hidden = true;
       contentEl.classList.add("is-visible");
-      if (validPhotos.length > 0) show(0);
+      if (validPhotos.length > 0) show(0, { resetTimer: true });
       return;
     }
     contentEl.classList.remove("is-visible");
     introEl.hidden = false;
     requestAnimationFrame(() => introEl.classList.add("is-active"));
-    // One-shot calm intro fade (~3.8s total); never auto-advances photographs.
-    introTimer = setTimeout(finishIntro, 3800);
+    // Preload Photo 1 right during the intro so it appears instantly when the veil lifts.
+    show(0, { resetTimer: true });
+    introTimer = setTimeout(finishIntro, cfg.introMs);
   }
+
+  const togglePhotoPause = () => {
+    photoPaused = !photoPaused;
+    if (photoPaused) stopAutoLoop();
+    else startAutoLoop();
+    syncPauseButton();
+  };
 
   const onKeyDown = (e) => {
     if (!alive) return;
@@ -887,10 +1062,10 @@ export function createPhotoGallery(
     if (!validPhotos.length) return;
     if (e.key === "ArrowLeft" && idx > 0) {
       e.preventDefault();
-      show(idx - 1);
+      show(idx - 1, { resetTimer: true });
     } else if (e.key === "ArrowRight" && idx < validPhotos.length - 1) {
       e.preventDefault();
-      show(idx + 1);
+      show(idx + 1, { resetTimer: true });
     }
   };
 
@@ -903,20 +1078,21 @@ export function createPhotoGallery(
       dot.type = "button";
       dot.className = "theatre-dot";
       dot.setAttribute("aria-label", `Photograph ${i + 1}`);
-      dot.onclick = () => show(i);
+      dot.onclick = () => show(i, { resetTimer: true });
       dotsEl.append(dot);
     });
 
-    prevBtn.onclick = () => show(idx - 1);
-    nextBtn.onclick = () => show(idx + 1);
-    retryPhotoBtn.onclick = () => show(idx, { forceReload: true });
+    prevBtn.onclick = () => show(idx - 1, { resetTimer: true });
+    nextBtn.onclick = () => show(idx + 1, { resetTimer: true });
+    photoToggleBtn.onclick = togglePhotoPause;
+    revealClosingBtn.onclick = revealClosingMessage;
+    retryPhotoBtn.onclick = () => show(idx, { forceReload: true, resetTimer: true });
     frameEl.onclick = openLightbox;
     skipIntroBtn.onclick = finishIntro;
     introEl.addEventListener("click", (e) => {
       if (e.target === introEl || introEl.contains(e.target)) finishIntro();
     });
 
-    // Touch swipe navigation on the photo stage (ignores vertical scrolls).
     stageEl.addEventListener(
       "touchstart",
       (e) => {
@@ -936,16 +1112,16 @@ export function createPhotoGallery(
         touchStartX = null;
         touchStartY = null;
         if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-          if (dx < 0 && idx < validPhotos.length - 1) show(idx + 1);
-          else if (dx > 0 && idx > 0) show(idx - 1);
+          if (dx < 0 && idx < validPhotos.length - 1) show(idx + 1, { resetTimer: true });
+          else if (dx > 0 && idx > 0) show(idx - 1, { resetTimer: true });
         }
       },
       { passive: true }
     );
 
     lbClose.onclick = closeLightbox;
-    lbPrev.onclick = (e) => { e.stopPropagation(); if (idx > 0) show(idx - 1); };
-    lbNext.onclick = (e) => { e.stopPropagation(); if (idx < validPhotos.length - 1) show(idx + 1); };
+    lbPrev.onclick = (e) => { e.stopPropagation(); if (idx > 0) show(idx - 1, { resetTimer: true }); };
+    lbNext.onclick = (e) => { e.stopPropagation(); if (idx < validPhotos.length - 1) show(idx + 1, { resetTimer: true }); };
     lightboxEl.onclick = (e) => {
       if (e.target === lightboxEl || e.target === lbStage) closeLightbox();
     };
@@ -958,6 +1134,7 @@ export function createPhotoGallery(
     emptyEl.hidden = false;
     contentEl.classList.add("is-visible");
     if (trimmedFinal) {
+      closingShown = true;
       finalCard.hidden = false;
       finalText.textContent = trimmedFinal;
       finalCard.classList.add("is-revealed");
@@ -981,8 +1158,21 @@ export function createPhotoGallery(
   }
 
   return {
+    pause() {
+      photoPaused = true;
+      stopAutoLoop();
+      syncPauseButton();
+    },
+    resume() {
+      photoPaused = false;
+      startAutoLoop();
+      syncPauseButton();
+    },
+    isPaused: () => photoPaused,
+    getCurrentIndex: () => idx,
     destroy() {
       alive = false;
+      stopAutoLoop();
       introTimer = clearTimer(introTimer);
       finalTimer = clearTimer(finalTimer);
       captionTimer = clearTimer(captionTimer);
