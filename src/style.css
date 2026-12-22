@@ -441,22 +441,22 @@ body[data-state=listening] .orb span {
     0 0 calc(60px + var(--mic) * 70px) rgba(214, 180, 106, calc(0.2 + var(--mic) * 0.5));
 }
 
-/* Thinking State: Contemplative orbital gathering */
-body[data-state=thinking] .orb {
-  animation: orbThinkPulse 2s ease-in-out infinite;
+/* Quiet Responding State: subtle contemplative glow (no "Thinking..." text) */
+body[data-state=responding] .orb {
+  animation: orbThinkPulse 2.4s ease-in-out infinite;
 }
-body[data-state=thinking] .orb span {
-  filter: brightness(1.1);
+body[data-state=responding] .orb span {
+  filter: brightness(1.08);
   box-shadow:
-    0 0 45px rgba(214, 180, 106, 0.45),
-    0 0 70px rgba(163, 77, 112, 0.35);
+    0 0 42px rgba(214, 180, 106, 0.38),
+    0 0 66px rgba(163, 77, 112, 0.28);
 }
-body[data-state=thinking] .orb b:nth-child(1) {
+body[data-state=responding] .orb b:nth-child(1) {
   border-style: dashed;
-  animation: orbTurn 8s linear infinite;
+  animation: orbTurn 10s linear infinite;
 }
-body[data-state=thinking] .orb b:nth-child(2) {
-  animation: orbTurnReverse 11s linear infinite;
+body[data-state=responding] .orb b:nth-child(2) {
+  animation: orbTurnReverse 13s linear infinite;
 }
 
 /* Connecting / Reconnecting */
@@ -465,12 +465,19 @@ body[data-state=reconnecting] .orb {
   animation: orbWait 1.8s ease-in-out infinite;
 }
 
-/* Error State: Graceful muted amber */
-body[data-state=error] .orb {
+/* Muted / Microphone Permission / Unavailable / Connection Lost */
+body[data-state=muted] .orb {
+  opacity: 0.78;
+}
+body[data-state=error] .orb,
+body[data-state=mic_required] .orb,
+body[data-state=unavailable] .orb {
   filter: saturate(0.55);
   opacity: 0.85;
 }
-body[data-state=error] .orb span {
+body[data-state=error] .orb span,
+body[data-state=mic_required] .orb span,
+body[data-state=unavailable] .orb span {
   background: radial-gradient(circle at 35% 28%,
     #E8B898 0%,
     rgba(214, 140, 106, 0.8) 25%,

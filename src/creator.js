@@ -17,6 +17,21 @@ const $ = (id) => document.getElementById(id);
 const editor = $("editor");
 const DRAFT = "lc-draft";
 const LISTS = ["topicsToAvoid", "personalFacts"];
+const PROFILE_LISTS = ["otherNames", "creatorAffectionNames", "favoriteFoods", "favoriteColors", "hobbies", "interests", "preferences"];
+const PROFILE_STRINGS = ["realName", "householdName", "age", "personalityNotes"];
+const DEFAULT_PROFILE = {
+  realName: "Hauwa'uz",
+  householdName: "Aunty ummidzc",
+  otherNames: ["jidda", "jiddo", "kulu", "kululuwa Oum Abdulhaq"],
+  creatorAffectionNames: ["habibty", "Babyn haidar", "Nurul hayat"],
+  favoriteFoods: ["Tuwo"],
+  favoriteColors: ["Onion colour"],
+  age: "18, approaching 19",
+  hobbies: [],
+  interests: [],
+  preferences: [],
+  personalityNotes: ""
+};
 const AUTH_FORMS = ["signin", "register", "forgot", "resetConfirm"];
 let currentUser = null, signingIn = false, activeResetCode = "";
 let experiences = [], current = null, dirty = false, edits = 0, busy = false;
@@ -181,7 +196,7 @@ function initVoiceStudio() {
         const payload = dirty
           ? {
               recipientName: current.recipientName || "",
-              affectionateName: current.affectionateName || "Habibti",
+              affectionateName: current.affectionateName || "Aunty Ummi",
               occasion: current.occasion || "New Year 2027",
               introNote: current.introNote || "",
               playfulness: current.playfulness || "moderate",
@@ -190,6 +205,7 @@ function initVoiceStudio() {
               guidance: current.guidance || "",
               topicsToAvoid: Array.isArray(current.topicsToAvoid) ? current.topicsToAvoid : [],
               personalFacts: Array.isArray(current.personalFacts) ? current.personalFacts : [],
+              personalization: current.personalization || DEFAULT_PROFILE,
               finalMessage: current.finalMessage || "",
               welcomeVoice: section === "welcome" ? nextVoiceObj : currentBoth.welcomeVoice,
               liveConversationVoice: section === "live" ? nextVoiceObj : currentBoth.liveConversationVoice,
@@ -230,9 +246,35 @@ function initVoiceStudio() {
   );
 }
 
+const dedupeExact = (arr) => {
+  const seen = new Set();
+  const out = [];
+  for (const raw of arr) {
+    const cleaned = String(raw || "").trim();
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+    }
+  }
+  return out;
+};
+
 const formData = () => {
-  const data = Object.fromEntries(new FormData(editor));
-  for (const key of LISTS) data[key] = data[key].split("\n").map((v) => v.trim()).filter(Boolean);
+  const raw = Object.fromEntries(new FormData(editor));
+  const data = {};
+  const personalization = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.startsWith("p_")) {
+      const pk = k.slice(2);
+      personalization[pk] = PROFILE_LISTS.includes(pk)
+        ? dedupeExact(String(v || "").split("\n"))
+        : String(v || "").trim();
+    } else {
+      data[k] = v;
+    }
+  }
+  for (const key of LISTS) data[key] = dedupeExact(String(data[key] || "").split("\n"));
+  data.personalization = personalization;
   const { welcomeVoice, liveConversationVoice } = activeVoices();
   data.welcomeVoice = welcomeVoice;
   data.liveConversationVoice = liveConversationVoice;
@@ -260,8 +302,22 @@ function fill(data = {}) {
     current.voiceLabel = pendingVoices.liveConversationVoice.voiceName;
   }
 
+  const savedProfile = data.personalization && typeof data.personalization === "object" ? data.personalization : {};
+  const hasProfileKey = (k) => Object.prototype.hasOwnProperty.call(savedProfile, k);
+
   for (const field of editor.elements) {
-    if (field.name && data[field.name] !== undefined) {
+    if (!field.name) continue;
+    if (field.name.startsWith("p_")) {
+      const pk = field.name.slice(2);
+      if (PROFILE_LISTS.includes(pk)) {
+        const arr = hasProfileKey(pk) && Array.isArray(savedProfile[pk]) ? savedProfile[pk] : (DEFAULT_PROFILE[pk] || []);
+        field.value = arr.join("\n");
+      } else if (PROFILE_STRINGS.includes(pk)) {
+        field.value = hasProfileKey(pk) ? String(savedProfile[pk] ?? "") : (DEFAULT_PROFILE[pk] || "");
+      }
+      continue;
+    }
+    if (data[field.name] !== undefined) {
       field.value = LISTS.includes(field.name) ? data[field.name].join("\n") : data[field.name];
     }
   }
@@ -280,14 +336,15 @@ function render() {
   const { welcomeVoice, liveConversationVoice } = activeVoices();
   $("summary").textContent = "";
   for (const [term, value] of [
-    ["Her name", data.recipientName || "Not set"],
-    ["Calls her", data.affectionateName || "Habibti"],
+    ["Her name", data.recipientName || data.personalization?.realName || "Not set"],
+    ["Calls her", data.affectionateName || "Aunty Ummi"],
     ["Welcome Message Voice", welcomeVoice.voiceName],
     ["Live Conversation Voice", liveConversationVoice.voiceName],
     ["Occasion", data.occasion || "New Year 2027"],
     ["Avoiding", data.topicsToAvoid.join(", ") || "Nothing listed"],
+    ["Profile foods / colours", [data.personalization?.favoriteFoods?.join(", "), data.personalization?.favoriteColors?.join(", ")].filter(Boolean).join(" · ") || "Not set"],
     ["Facts given", String(data.personalFacts.length)],
-    ["1. Welcome audio", current?.hasWelcomeAudio ? "Uploaded" : "Default voice fallback"],
+    ["1. Welcome audio", `Gemini English TTS (${welcomeVoice.voiceName})`],
     ["2. Incoming call ringtone", current?.hasRingtone ? "Uploaded" : "Default soft ring"],
     ["3. Personal voice message", current?.hasVoiceMessage || current?.hasAudio ? "Uploaded" : "Not uploaded yet"],
     ["4. Music tracks", String(current?.musicCount || 0)],

@@ -106,17 +106,24 @@ function formatClock(sec) {
 
 function renderWordSpans(el, text) {
   if (!el) return [];
-  const words = splitWords(text);
+  const raw = String(text || "").trim();
+  const lines = raw.split(/\n+/).map((l) => l.trim()).filter(Boolean);
   el.textContent = "";
-  el.setAttribute("aria-label", String(text || "").trim());
+  el.setAttribute("aria-label", raw.replace(/\s+/g, " "));
   const spans = [];
-  words.forEach((word, idx) => {
-    const span = document.createElement("span");
-    span.className = "sync-word";
-    span.textContent = word;
-    el.appendChild(span);
-    if (idx < words.length - 1) el.appendChild(document.createTextNode(" "));
-    spans.push(span);
+  lines.forEach((line, lineIdx) => {
+    const words = splitWords(line);
+    words.forEach((word, idx) => {
+      const span = document.createElement("span");
+      span.className = "sync-word";
+      span.textContent = word;
+      el.appendChild(span);
+      if (idx < words.length - 1) el.appendChild(document.createTextNode(" "));
+      spans.push(span);
+    });
+    if (lineIdx < lines.length - 1) {
+      el.appendChild(document.createElement("br"));
+    }
   });
   return spans;
 }
@@ -211,10 +218,12 @@ export function createWelcomePlayer({
 
   const applySyncAtTime = (currentTime) => {
     if (!activeSchedule || !activeSpans.length) return;
+    // Never reveal subtitles before the audio has genuinely started playing.
+    if (!audio || audio.paused || currentTime <= 0.015) return;
     const words = activeSchedule.words;
     let currentIdx = -1;
     for (let i = 0; i < words.length; i++) {
-      if (currentTime >= words[i].start) {
+      if (currentTime >= words[i].start + 0.015) {
         activeSpans[i].classList.add("shown");
         currentIdx = i;
       } else {
@@ -223,7 +232,7 @@ export function createWelcomePlayer({
       }
     }
     for (let i = 0; i < words.length; i++) {
-      if (i === currentIdx && currentTime <= words[i].end + 0.18) {
+      if (i === currentIdx && currentTime <= words[i].end + 0.16) {
         activeSpans[i].classList.add("current");
       } else {
         activeSpans[i].classList.remove("current");
@@ -514,7 +523,13 @@ export function createWelcomePlayer({
     if (phase === "stopped" || !welcomeData || !welcomeUrl) {
       return start(true);
     }
+    cancelRaf();
     completed = false;
+    if (progressEl) progressEl.value = 0;
+    if (timeEl) timeEl.textContent = "0:00";
+    if (audio) {
+      try { audio.pause(); audio.currentTime = 0; } catch {}
+    }
     const id = ++runId;
     playWelcomeFromPayload(id, welcomeData);
   };

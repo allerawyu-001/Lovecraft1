@@ -73,7 +73,26 @@
     <nav class="steps" aria-label="Editor sections"><button type="button" data-step="details">Her details</button><button type="button" data-step="journey">The journey</button><button type="button" data-step="message">Your message</button><button type="button" data-step="publish">Publish</button></nav>
     <p id="saveState" role="status"></p>
     <form id="editor">
-      <fieldset data-panel="details"><label>Her name<input name="recipientName" maxlength="60" ></label><label>Affectionate name<input name="affectionateName" maxlength="30" placeholder="Habibti"></label><label>Occasion<input name="occasion" maxlength="60" placeholder="New Year 2027"></label><label>Introductory note (optional)<textarea name="introNote" rows="3"></textarea><small>Background for the AI. She does not see it.</small></label></fieldset>
+      <fieldset data-panel="details">
+        <label>Her name<input name="recipientName" maxlength="60" placeholder="Hauwa'u"></label>
+        <label>Conversational address (used during live chat)<input name="affectionateName" maxlength="30" placeholder="Aunty Ummi"></label>
+        <label>Occasion<input name="occasion" maxlength="60" placeholder="New Year 2027"></label>
+        <label>Introductory note (optional)<textarea name="introNote" rows="3"></textarea><small>Background for the AI. She does not see it.</small></label>
+
+        <h2>Recipient Personalization Profile</h2>
+        <small>Exact spellings are preserved and never auto-corrected. The AI uses these only when naturally relevant — it never reads this list aloud.</small>
+        <label>Real name<input name="p_realName" maxlength="80" placeholder="Hauwa'uz"></label>
+        <label>Name used at home<input name="p_householdName" maxlength="80" placeholder="Aunty ummidzc"></label>
+        <label>Other names / nicknames (one per line)<textarea name="p_otherNames" rows="3" placeholder="jidda&#10;jiddo&#10;kulu&#10;kululuwa Oum Abdulhaq"></textarea></label>
+        <label>Names the creator uses for her (one per line)<textarea name="p_creatorAffectionNames" rows="3" placeholder="habibty&#10;Babyn haidar&#10;Nurul hayat"></textarea></label>
+        <label>Favourite foods (one per line)<textarea name="p_favoriteFoods" rows="2" placeholder="Tuwo"></textarea></label>
+        <label>Favourite colours (one per line)<textarea name="p_favoriteColors" rows="2" placeholder="Onion colour"></textarea></label>
+        <label>Age<input name="p_age" maxlength="60" placeholder="18, approaching 19"></label>
+        <label>Hobbies (one per line)<textarea name="p_hobbies" rows="2"></textarea></label>
+        <label>Interests (one per line)<textarea name="p_interests" rows="2"></textarea></label>
+        <label>Other preferences (one per line)<textarea name="p_preferences" rows="2"></textarea></label>
+        <label>Personality &amp; extra notes<textarea name="p_personalityNotes" rows="3" maxlength="600"></textarea></label>
+      </fieldset>
       <fieldset data-panel="journey" hidden>
         <ul class="fixed"><li>Gentle Companion personality</li><li>Everyday, Gwoza-influenced Hausa</li><li>Safety and identity rules</li></ul><small>These are always on.</small>
         <label>Hausa and English<select name="codeSwitching"><option value="follow_her">Follow her lead</option><option value="mostly_hausa">Mostly Hausa</option><option value="balanced">Balanced</option></select></label>

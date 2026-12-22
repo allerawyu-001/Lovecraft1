@@ -201,14 +201,76 @@ let tokenRequest = null;
 
 const log = (message) => console.debug(message);
 const STATES = {
-  ready: "Ready when you are",
+  ready: "Ready",
   connecting: "Connecting…",
-  listening: "Listening to you",
-  thinking: "Thinking…",
-  speaking: "Speaking to you",
+  listening: "Listening",
+  responding: "", // subtle visual feedback only — never displays "Thinking..."
+  speaking: "Speaking",
+  muted: "Microphone muted",
+  mic_required: "Microphone permission required",
+  unavailable: "Temporarily unavailable",
   reconnecting: "Reconnecting…",
-  error: "Not connected"
+  error: "Connection lost"
 };
+const SILENCE_NUDGE_MS = 14000;
+const MAX_SILENCE_NUDGES = 2;
+let lastActivityAt = 0;
+let silenceNudges = 0;
+let silenceTimer = null;
+
+const hasLiveMicTrack = () => {
+  if (!stream) return false;
+  const [track] = stream.getAudioTracks?.() || [];
+  return Boolean(track && track.readyState === "live" && track.enabled && !track.muted);
+};
+
+const clearSilenceWatch = () => {
+  if (silenceTimer) { clearInterval(silenceTimer); silenceTimer = null; }
+};
+
+const resetSilenceWatch = () => {
+  lastActivityAt = Date.now();
+  silenceNudges = 0;
+};
+
+const syncListeningState = () => {
+  if (activeSources.size > 0) {
+    if (!inState("speaking")) setState("speaking");
+    return;
+  }
+  if (!session) return;
+  if (isMuted) {
+    setState("muted");
+    return;
+  }
+  if (hasLiveMicTrack() && audioContext?.state === "running") {
+    setState("listening");
+  } else {
+    setState("mic_required", "Allow your microphone so we can talk.");
+  }
+};
+
+const startSilenceWatch = () => {
+  clearSilenceWatch();
+  lastActivityAt = Date.now();
+  silenceNudges = 0;
+  silenceTimer = setInterval(() => {
+    if (!session || journey.introducing || isMuted || activeSources.size > 0) return;
+    if (!inState("listening") || !hasLiveMicTrack()) return;
+    if (silenceNudges >= MAX_SILENCE_NUDGES) return;
+    const elapsed = Date.now() - lastActivityAt;
+    if (elapsed >= SILENCE_NUDGE_MS) {
+      silenceNudges += 1;
+      lastActivityAt = Date.now();
+      try {
+        session.sendRealtimeInput({ text: journey.silenceCue(silenceNudges) });
+      } catch (err) {
+        log(`Silence check-in failed: ${err.message}`);
+      }
+    }
+  }, 1500);
+};
+
 const orb = createOrb($("orb"), $("micMeter"));
 
 const showScreen = (name) => {
@@ -222,9 +284,13 @@ const offerFallback = () => { failures++; $("fallbackBtn").hidden = failures < 2
 
 function setState(state, note = "") {
   document.body.dataset.state = state;
-  $("statusText").textContent = STATES[state];
+  const label = Object.prototype.hasOwnProperty.call(STATES, state) ? STATES[state] : "";
+  $("statusText").textContent = label;
+  $("statusText").hidden = !label;
   $("hint").textContent = note;
-  $("startBtn").textContent = state === "error" ? (hasConnected ? "Reconnect" : "Try again") : "Start voice call";
+  $("startBtn").textContent = (state === "error" || state === "unavailable" || state === "mic_required")
+    ? (hasConnected ? "Reconnect" : "Try again")
+    : "Start voice call";
 }
 const inState = (state) => document.body.dataset.state === state;
 function clearCaptions() { $("youText").textContent = ""; $("aiText").textContent = ""; freshTurn = false; }
@@ -234,11 +300,22 @@ function caption(id, chunk) {
   $("captions").scrollTop = $("captions").scrollHeight;
 }
 function watchTurn(mic, out, now) {
+  if (isMuted || !hasLiveMicTrack() || activeSources.size > 0) return;
+  if (mic > 0.06) {
+    lastActivityAt = Date.now();
+    silenceNudges = 0;
+  }
   if (inState("listening")) {
     if (mic > 0.12) heardAt = now;
-    else if (heardAt && now - heardAt > 900 && out < 0.02) { heardAt = 0; thinkingAt = now; setState("thinking"); }
-  } else if (inState("thinking") && (mic > 0.12 || now - thinkingAt > 8000)) {
-    setState("listening", now - thinkingAt > 8000 ? "I may have missed that. Say it again if you like." : "");
+    else if (heardAt && now - heardAt > 950 && out < 0.02) {
+      heardAt = 0;
+      thinkingAt = now;
+      setState("responding");
+    }
+  } else if (inState("responding")) {
+    if (mic > 0.12 || now - thinkingAt > 6500) {
+      syncListeningState();
+    }
   }
 }
 function friendly(error) {
@@ -263,25 +340,37 @@ function base64ToBytes(base64) {
 }
 function playPcm(base64, sampleRate = 24000) {
   if (!audioContext || !base64) return;
-  const bytes = base64ToBytes(base64);
-  const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
-  if (!pcm.length) return;
-  const buffer = audioContext.createBuffer(1, pcm.length, sampleRate);
-  const channel = buffer.getChannelData(0);
-  for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
-  const node = audioContext.createBufferSource();
-  node.buffer = buffer;
-  node.connect(audioContext.destination);
-  if (outputTap) node.connect(outputTap);
-  const when = Math.max(audioContext.currentTime + 0.02, nextPlayTime);
-  node.start(when);
-  nextPlayTime = when + buffer.duration;
-  activeSources.add(node);
-  node.onended = () => {
-    activeSources.delete(node);
-    if (!activeSources.size && inState("speaking")) setState("listening");
-    if (!activeSources.size) journey.drained();
-  };
+  if (audioContext.state === "suspended") {
+    audioContext.resume?.().catch(() => {});
+  }
+  try {
+    const bytes = base64ToBytes(base64);
+    const pcm = new Int16Array(bytes.buffer, bytes.byteOffset, Math.floor(bytes.byteLength / 2));
+    if (!pcm.length) return;
+    const buffer = audioContext.createBuffer(1, pcm.length, sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 32768;
+    const node = audioContext.createBufferSource();
+    node.buffer = buffer;
+    node.connect(audioContext.destination);
+    if (outputTap) node.connect(outputTap);
+    const when = Math.max(audioContext.currentTime + 0.02, nextPlayTime);
+    node.start(when);
+    nextPlayTime = when + buffer.duration;
+    activeSources.add(node);
+    lastActivityAt = Date.now();
+    node.onended = () => {
+      activeSources.delete(node);
+      if (!activeSources.size) {
+        lastActivityAt = Date.now();
+        if (inState("speaking")) syncListeningState();
+        journey.drained();
+      }
+    };
+  } catch (err) {
+    log(`Audio playback issue: ${err.message}`);
+    if (!activeSources.size) syncListeningState();
+  }
 }
 function resampleTo16k(float32, inputRate) {
   if (inputRate === 16000) return float32;
@@ -314,7 +403,11 @@ function startMic() {
   source = audioContext.createMediaStreamSource(stream);
   processor = audioContext.createScriptProcessor(4096, 1, 1);
   processor.onaudioprocess = (event) => {
-    if (!session || journey.introducing) return;
+    if (!session || journey.introducing || isMuted) return;
+    if (audioContext?.state === "suspended") {
+      audioContext.resume?.().catch(() => {});
+      return;
+    }
     const input = event.inputBuffer.getChannelData(0);
     orb.micInput(input);
     const pcm16k = resampleTo16k(input, audioContext.sampleRate);
@@ -377,9 +470,9 @@ async function startCall() {
     stream = micStream;
     const [track] = micStream.getAudioTracks?.() || [];
     if (track) {
-      track.onended = () => connectionLost("Microphone stopped", "Your microphone stopped. Check it, then tap Reconnect.");
-      track.onmute = () => { if (isCurrent()) $("hint").textContent = "Your microphone is muted for a moment."; };
-      track.onunmute = () => { if (isCurrent()) $("hint").textContent = ""; };
+      track.onended = () => connectionLost("Microphone stopped", "Your microphone disconnected. Tap Reconnect to continue.");
+      track.onmute = () => { if (isCurrent() && !activeSources.size) setState("muted", "Your microphone is muted for a moment."); };
+      track.onunmute = () => { if (isCurrent()) syncListeningState(); };
     }
     audioContext = new (window.AudioContext || window.webkitAudioContext)();
     await audioContext.resume();
@@ -408,8 +501,12 @@ async function startCall() {
           onopen: () => { if (isCurrent()) log("Gemini Live WebSocket opened."); },
           onmessage: (message) => {
             if (!isCurrent()) return;
-            if (message.setupComplete) { setupDone = true; greet(); }
-            if (message.serverContent?.modelTurn || message.serverContent?.inputTranscription || message.toolCall) { answered = true; clearTimeout(openingTimer); }
+            if (message.setupComplete) { setupDone = true; if (session) greet(); }
+            if (message.serverContent?.modelTurn || message.serverContent?.inputTranscription || message.toolCall) {
+              answered = true;
+              clearTimeout(openingTimer);
+              resetSilenceWatch();
+            }
             for (const call of message.toolCall?.functionCalls || []) {
               journey.toolCall(call, (response, scheduling) => {
                 if (!isCurrent() || !session) return;
@@ -419,7 +516,12 @@ async function startCall() {
             }
             if (message.toolCallCancellation) journey.cancelled();
             const content = message.serverContent;
-            if (content?.interrupted) { stopPlayback(); freshTurn = true; setState("listening"); }
+            if (content?.interrupted) {
+              stopPlayback();
+              freshTurn = true;
+              resetSilenceWatch();
+              syncListeningState();
+            }
             for (const part of content?.modelTurn?.parts || []) {
               const audio = part.inlineData;
               if (audio?.data && audio.mimeType?.startsWith("audio/pcm")) {
@@ -430,14 +532,19 @@ async function startCall() {
                 if (!inState("speaking")) setState("speaking");
               }
             }
-            if (content?.inputTranscription?.text) caption("youText", content.inputTranscription.text);
+            if (content?.inputTranscription?.text) {
+              caption("youText", content.inputTranscription.text);
+              journey.rememberUser(content.inputTranscription.text);
+              resetSilenceWatch();
+            }
             if (content?.outputTranscription?.text) {
               caption("aiText", content.outputTranscription.text);
               journey.heard(content.outputTranscription.text);
             }
             if (content?.turnComplete) {
               freshTurn = true;
-              if (!activeSources.size) setState("listening");
+              resetSilenceWatch();
+              if (!activeSources.size) syncListeningState();
               journey.turnEnded();
             }
           },
@@ -467,16 +574,22 @@ async function startCall() {
       muteBtn.classList.remove("is-muted");
       const label = $("muteBtnLabel"); if (label) label.textContent = "Mute";
     }
-    if (!inState("speaking")) setState("listening");
+    syncListeningState();
+    startSilenceWatch();
     orb.start(watchTurn);
     if (setupDone) greet();
-    else setTimeout(greet, 3000);
+    else setTimeout(greet, 1500);
   } catch (error) {
     if (!isCurrent()) return;
     cleanup();
     log(`Start failed: ${error.message}`);
     if (error.status === 403) return showScreen("invalid");
-    setState("error", friendly(error));
+    const uiState = (error.name === "NotAllowedError" || error.name === "SecurityError")
+      ? "mic_required"
+      : (error.status === 429 || error.status === 502 || error.status === 503)
+        ? "unavailable"
+        : "error";
+    setState(uiState, friendly(error));
     if (error.status !== 409 && !/^(NotAllowed|NotFound|NotReadable|Security)/.test(error.name)) offerFallback();
   } finally {
     clearTimeout(connectTimer);
@@ -485,6 +598,7 @@ async function startCall() {
 
 function cleanup() {
   generation++;
+  clearSilenceWatch();
   journey.cancelled();
   endLease();
   if (tokenRequest) { tokenRequest.abort(); tokenRequest = null; }
@@ -516,7 +630,12 @@ function toggleMute() {
   muteBtn.setAttribute("aria-pressed", String(isMuted));
   muteBtn.classList.toggle("is-muted", isMuted);
   const label = $("muteBtnLabel"); if (label) label.textContent = isMuted ? "Unmute" : "Mute";
-  $("hint").textContent = isMuted ? "Your microphone is muted." : "";
+  if (isMuted) {
+    setState("muted", "Your microphone is muted.");
+  } else {
+    resetSilenceWatch();
+    syncListeningState();
+  }
 }
 muteBtn?.addEventListener("click", toggleMute);
 startBtn.addEventListener("click", startCall);

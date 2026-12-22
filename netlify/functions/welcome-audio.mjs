@@ -2,7 +2,6 @@
 // Prefers the creator's uploaded Cloudinary welcome audio first; falls back to Gemini TTS
 // ONLY when no custom welcome audio has been uploaded yet.
 import { HttpError, handler, env, limitByIp, resolveInvitation, logEvent } from "../lib/security.mjs";
-import { isCloudinaryAsset, signedAssetUrl } from "../lib/media.mjs";
 import { synthesizeGeminiSpeech, WELCOME_TEXT, ANNOUNCEMENT_TEXT } from "../lib/tts.mjs";
 
 export default handler(async (body, request, context) => {
@@ -12,22 +11,7 @@ export default handler(async (body, request, context) => {
 
   const part = body.part === "announcement" ? "announcement" : "welcome";
 
-  // Stage 1 Welcome Audio: prefer creator's uploaded recording when available.
-  if (part === "welcome" && isCloudinaryAsset(experience.media?.welcomeAudio)) {
-    const asset = experience.media.welcomeAudio;
-    const url = signedAssetUrl(asset);
-    logEvent("welcome_audio_served", { invitationId: ref.id, source: "uploaded", part });
-    return {
-      part: "welcome",
-      source: "uploaded",
-      text: WELCOME_TEXT,
-      url,
-      mimeType: asset.mimeType || asset.contentType || "audio/mpeg",
-      duration: asset.duration ?? null
-    };
-  }
-
-  // Fallback: synthesize using welcomeVoice (never liveConversationVoice)
+  // Approved English Welcome Introduction uses the creator-selected Gemini TTS voice (welcomeVoice).
   const welcomeVoiceId = experience.welcomeVoice?.voiceId || experience.voiceName || "Kore";
   const welcomeVoiceName = experience.welcomeVoice?.voiceName || welcomeVoiceId;
   const text = part === "announcement" ? ANNOUNCEMENT_TEXT : WELCOME_TEXT;

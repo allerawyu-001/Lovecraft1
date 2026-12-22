@@ -1,8 +1,8 @@
 // LOVECRAFT AI Voice Orb Engine
-// Delivers real-time audio-reactive rendering across 5 voice states:
-// Listening (mic-reactive ripples), Thinking (celestial orbital rings & particles),
+// Delivers real-time audio-reactive rendering across voice states:
+// Listening (mic-reactive ripples), Responding (subtle celestial orbital glow — no "Thinking" label),
 // Speaking (AI-audio-reactive gold acoustic waves), Ready/Idle (gentle organic breathing),
-// and Error (warm, graceful recovery pulse).
+// and Error/Unavailable (warm, graceful recovery pulse).
 
 export function createOrb(orb, meter) {
   let analyser = null;
@@ -40,7 +40,7 @@ export function createOrb(orb, meter) {
     ripples.push({ active: false, radius: 0, maxRadius: 0, alpha: 0, speed: 0, mode: "mic" });
   }
 
-  // Thinking constellation nodes
+  // Subtle orbital nodes for the quiet responding state
   const THINK_NODES = 8;
   const thinkParticles = [];
   for (let i = 0; i < THINK_NODES; i++) {
@@ -168,8 +168,8 @@ export function createOrb(orb, meter) {
       ctx.fill();
     }
 
-    // 3. THINKING State: Celestial Light Rings & Orbiting Constellation Particles
-    if (state === "thinking") {
+    // 3. RESPONDING State: Quiet Celestial Light Rings (no "Thinking..." label shown)
+    if (state === "responding") {
       const thinkTime = now * 0.001;
       const ring1R = baseR * 1.08;
       const ring2R = baseR * 1.22;

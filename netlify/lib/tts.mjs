@@ -3,8 +3,21 @@
 import { GoogleGenAI } from "@google/genai";
 import { VALID_VOICE_IDS } from "./experience.mjs";
 
-export const WELCOME_TEXT = "Wannan ba wata rana ba ce ta yau da kullum, irin ranakun da kika saba yi ba. Wannan lokaci ne na musamman, wanda aka tsara kuma aka tanada domin ke kaɗai, daga wani mutum da yake kula da ke, yake daraja ki, kuma yake ƙaunarki.";
+export const WELCOME_TEXT = [
+  "Welcome, Hauwa'u. ❤️",
+  "It's a pleasure to have you here.",
+  "I hope life has been kind to you and that you're having a beautiful day.",
+  "For a moment, let the world slow down. Set aside whatever may be occupying your mind, and allow yourself to be fully present.",
+  "What awaits you is more than just a collection of words, sounds, and memories. It's a little journey, thoughtfully put together with you in mind.",
+  "Every moment has been prepared with care, and there's a beautiful story waiting to unfold.",
+  "So, get comfortable, keep your heart open, and enjoy the journey.",
+  "And remember, the best moments are sometimes the ones we never see coming.",
+  "Shall we begin?"
+].join("\n");
 export const ANNOUNCEMENT_TEXT = "Hauwa'u, yanzu za mu fara idan har kina shirye. Yanzu za ki ga kamar wani kira ya shigo. Sai ki ɗaga wayar, sannan ki ci gaba da tattaunawa da wanda aka turo miki.";
+
+// Strip decorative heart emoji when sending text to TTS so voices do not read emoji names aloud.
+const spokenTextFor = (text) => String(text || "").replace(/\u2764\uFE0F?/g, "").replace(/[ \t]+/g, " ").trim();
 
 // Server-side in-memory cache and in-flight deduplication keyed by voiceName + text
 const ttsCache = new Map();
@@ -243,6 +256,7 @@ export async function synthesizeGeminiSpeech(apiKey, voiceName, text = WELCOME_T
     throw new Error(`Unsupported voice "${voiceName}".`);
   }
   const cleanText = String(text || WELCOME_TEXT).trim();
+  const ttsText = spokenTextFor(cleanText);
   const cacheKey = `${voiceName}:${cleanText}`;
   if (ttsCache.has(cacheKey)) {
     return { ...ttsCache.get(cacheKey), cached: true };
@@ -266,7 +280,18 @@ export async function synthesizeGeminiSpeech(apiKey, voiceName, text = WELCOME_T
       if (audioAi.interactions?.create) {
         const interaction = await audioAi.interactions.create({
           model: "gemini-3.8-flash-lite-tts",
-          input: [{ type: "text", text: cleanText }],
+          input: [
+            {
+              type: "text",
+              text: ttsText,
+              annotations: [
+                {
+                  type: "speech_metadata",
+                  style: "Warm, gentle, calm, heartfelt, natural conversational pacing"
+                }
+              ]
+            }
+          ],
           response_format: { type: "audio" },
           generation_config: {
             speech_config: [{ language: "en-US", voice: voiceName }]
@@ -298,7 +323,7 @@ export async function synthesizeGeminiSpeech(apiKey, voiceName, text = WELCOME_T
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${encodeURIComponent(apiKey)}`;
       const payload = {
-        contents: [{ parts: [{ text: cleanText }] }],
+        contents: [{ parts: [{ text: ttsText }] }],
         generationConfig: {
           responseModalities: ["AUDIO"],
           speechConfig: {
