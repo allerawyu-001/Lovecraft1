@@ -699,3 +699,166 @@
   .theatre-pause-btn{padding:8px 10px;font-size:.78rem}
   .theatre-dots{gap:6px;max-width:180px}
 }
+
+/* ─── Synchronized Subtitles for Creator's Personal Voice Message ─── */
+.voice-subtitles{
+  width:100%;
+  min-height:58px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  padding:12px 16px;
+  border-radius:14px;
+  background:rgba(16,4,13,.62);
+  border:1px solid rgba(214,180,106,.24);
+  text-align:center;
+}
+.voice-subtitle-line{
+  margin:0;
+  font:500 clamp(.98rem,3.6vw,1.12rem)/1.55 'Playfair Display',Georgia,serif;
+  color:#FBF5EF;
+  overflow-wrap:anywhere;
+  transition:opacity .22s ease, transform .22s ease;
+}
+.voice-subtitle-line.is-idle{
+  color:rgba(243,233,230,.58);
+  font-style:italic;
+  font-size:.9rem;
+}
+.voice-subtitle-line.is-active{
+  opacity:1;
+  color:#FFFFFF;
+}
+.voice-subtitle-line.is-changing{
+  opacity:.35;
+  transform:translateY(3px);
+}
+.voice-subtitle-badge{
+  font-size:.72rem;
+  letter-spacing:.12em;
+  text-transform:uppercase;
+  color:rgba(214,180,106,.8);
+  margin:0;
+}
+
+/* ─── Subtle indicator while final photograph waits for music to finish ─── */
+.theatre-waiting-music{
+  margin:4px 0 0;
+  font-size:.84rem;
+  letter-spacing:.03em;
+  color:rgba(245,224,168,.88);
+  text-align:center;
+  font-style:italic;
+}
+
+/* ─── STEP 6: DEDICATED FINAL VIDEO STAGE ─── */
+.video-stage{
+  width:100%;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:14px;
+}
+.video-card{
+  position:relative;
+  width:100%;
+  border-radius:18px;
+  overflow:hidden;
+  background:rgba(10,3,9,.94);
+  border:1px solid rgba(214,180,106,.34);
+  box-shadow:0 18px 44px rgba(0,0,0,.55);
+}
+.video-stage-el{
+  display:block;
+  width:100%;
+  max-height:min(62svh,460px);
+  object-fit:contain;
+  background:#0a0309;
+}
+.video-autoplay-overlay{
+  position:absolute;
+  inset:0;
+  z-index:3;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:12px;
+  padding:24px;
+  text-align:center;
+  background:radial-gradient(circle at 50% 45%, rgba(75,25,56,.78) 0%, rgba(10,3,9,.9) 100%);
+  backdrop-filter:blur(8px);
+  -webkit-backdrop-filter:blur(8px);
+}
+.video-autoplay-title{
+  margin:0;
+  font:600 1.25rem/1.35 'Playfair Display',Georgia,serif;
+  color:#F8EFEA;
+}
+.video-autoplay-sub{
+  margin:0;
+  font-size:.88rem;
+  color:rgba(243,233,230,.82);
+  max-width:28ch;
+}
+.video-controls-bar{
+  width:100%;
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  padding:14px 16px;
+  border-radius:16px;
+  background:rgba(30,9,23,.68);
+  border:1px solid rgba(214,180,106,.24);
+}
+.video-meta-row{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  font-size:.82rem;
+  color:rgba(245,224,168,.9);
+}
+.video-status{
+  margin:0;
+  font-size:.88rem;
+  color:rgba(243,233,230,.86);
+  text-align:center;
+}
+.video-error-box{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:10px;
+  padding:22px 18px;
+  text-align:center;
+}
+.video-error-box p{
+  margin:0;
+  font-size:.92rem;
+  color:#F8EFEA;
+}
+.video-actions{
+  display:flex;
+  flex-wrap:wrap;
+  gap:10px;
+  justify-content:center;
+}
+.video-actions button{
+  min-height:44px;
+  padding:8px 18px;
+  font-size:.9rem;
+}
+.video-empty{
+  width:100%;
+  padding:32px 20px;
+  border-radius:18px;
+  background:rgba(20,5,16,.62);
+  border:1px solid rgba(214,180,106,.22);
+  text-align:center;
+  color:rgba(243,233,230,.82);
+}
+@media (prefers-reduced-motion:reduce){
+  .voice-subtitle-line{transition:none !important}
+}
+

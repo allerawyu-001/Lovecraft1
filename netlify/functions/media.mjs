@@ -340,6 +340,7 @@ function serializeListItem(item, id, kind, idx = 0) {
       meaningful: Boolean(item.meaningful),
       ...(typeof item.displaySeconds === "number" && Number.isFinite(item.displaySeconds) ? { displaySeconds: item.displaySeconds } : {})
     }),
+    ...(kind === "audio" && item.transcript && { transcript: item.transcript }),
     mimeType: item.mimeType || null,
     contentType: item.contentType || item.mimeType || null,
     size: item.size || null,

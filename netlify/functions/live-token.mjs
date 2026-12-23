@@ -1,7 +1,7 @@
 import { GoogleGenAI, Modality } from "@google/genai";
 import { HttpError, INVALID, TOO_MANY, handler, db, env, optionalEnv, limitByIp, findInvitation, isUsable, isSessionId, logEvent } from "../lib/security.mjs";
 import { PERSONA } from "../lib/persona.mjs";
-import { JOURNEY, TOOLS } from "../lib/journey.mjs";
+import { JOURNEY, TOOLS, normalizeConversationStage, mergeMemoryProgress } from "../lib/journey.mjs";
 import { creatorNotes } from "../lib/experience.mjs";
 
 const MODEL = optionalEnv("GEMINI_LIVE_MODEL") || "gemini-3.8-live";
@@ -43,8 +43,12 @@ export default handler(async (body, request, context) => {
   const { expiresAt: invitationExpires, stage } = await acquire(ref, sessionId, previousSessionId);
 
   try {
-    const experienceId = (await ref.get()).data().experienceId;
+    const invData = (await ref.get()).data() || {};
+    const experienceId = invData.experienceId;
+    const conversationStage = normalizeConversationStage(invData.conversationStage, stage);
+    const memoryProgress = mergeMemoryProgress(invData.memoryProgress);
     const experience = (await db().collection("experiences").doc(experienceId).get()).data();
+    const stateContext = `\nCURRENT SESSION STATE (private — do not read aloud): conversationStage=${conversationStage}. memoryProgress=${JSON.stringify(memoryProgress)}.`;
     const ai = new GoogleGenAI({
       apiKey,
       httpOptions: { apiVersion: "v1alpha" }
@@ -61,7 +65,7 @@ export default handler(async (body, request, context) => {
           model: MODEL,
           config: {
             responseModalities: [Modality.AUDIO],
-            systemInstruction: PERSONA + "\n" + JOURNEY + "\n" + creatorNotes(experience),
+            systemInstruction: PERSONA + "\n" + JOURNEY + "\n" + creatorNotes(experience) + stateContext,
             tools: TOOLS,
             speechConfig: {
               voiceConfig: {
@@ -77,7 +81,7 @@ export default handler(async (body, request, context) => {
 
     if (!token.name) throw new Error("Google returned an empty ephemeral token.");
     logEvent("token_issued", { invitationId: ref.id });
-    return { token: token.name, model: MODEL, stage, voiceName: liveVoiceId };
+    return { token: token.name, model: MODEL, stage, conversationStage, memoryProgress, voiceName: liveVoiceId };
   } catch (error) {
     await db().runTransaction(async (tx) => {
       if ((await tx.get(ref)).data()?.leaseId === sessionId) tx.update(ref, { leaseId: null, leaseExpiresAt: 0 });

@@ -3,7 +3,7 @@ import "./style.css";
 import { createOrb } from "./orb.js";
 import { createWelcomePlayer } from "./welcome.js";
 import { createJourney } from "./journey.js";
-import { createVoiceMessagePlayer, createMusicExperience, createPhotoGallery } from "./message.js";
+import { createVoiceMessagePlayer, createMusicExperience, createPhotoGallery, createVideoStage } from "./message.js";
 import {
   getInvitation,
   checkInvitation,
@@ -42,7 +42,7 @@ let ringtonePromise = null;
 let ringtoneGraceTimer = null;
 let lastActiveScreen = "welcome";
 
-const stopAllAudio = ({ keepMusic = false, destroyWelcome = false } = {}) => {
+const stopAllAudio = ({ keepMusic = false, keepVideo = false, destroyWelcome = false } = {}) => {
   try {
     if (destroyWelcome) welcomePlayer.stop();
     else welcomePlayer.pause();
@@ -52,24 +52,42 @@ const stopAllAudio = ({ keepMusic = false, destroyWelcome = false } = {}) => {
   if (!keepMusic) {
     try { musicExp.pause(); } catch {}
   }
+  if (!keepVideo) {
+    try { videoStageView?.pause(); } catch {}
+  }
 };
 
 const recipientRecorder = createRecipientRecorder({
   getStream: () => stream,
-  onSubmitted: () => {
+  onSubmitted: (memoryId) => {
+    resetSilenceWatch();
     if (session) {
+      const labelMap = {
+        memory_1: "Memory 1 (Entering 2026 Together)",
+        memory_2: "Memory 2 (The Visit and the Conversation)",
+        memory_3: "Memory 3 (The Night of the Stolen Phone)",
+        open_memories: "Open Memories"
+      };
+      const label = labelMap[memoryId] || "her memory";
+      const nextHint = memoryId === "open_memories"
+        ? "Thank her warmly and let her know there is one more heartfelt thing waiting in his own real voice, then call start_final_introduction."
+        : "Warmly acknowledge and thank her for sharing this memory in Gwoza-influenced Hausa, then gently move on to the next memory stage when she is ready.";
       try {
         session.sendRealtimeInput({
-          text: "(App note: she has successfully recorded and sent her personal memory. Warmly thank her using: 'Na gode da kika raba waɗannan tunanin da ni. Na san akwai abubuwan da suke da muhimmanci a zuciyarki. Zan tabbatar an isar masa da saƙonki.' Then invite her to hear his real recorded voice message and call start_final_introduction.)"
+          text: `(App note: she has explicitly reviewed and submitted her response for ${label}. ${nextHint})`
         });
       } catch {}
     }
   },
-  onDeclined: () => {
+  onDeclined: (memoryId) => {
+    resetSilenceWatch();
     if (session) {
+      const nextHint = memoryId === "open_memories"
+        ? "Respect her choice gracefully with zero pressure, let her know there is still something special prepared directly in his own voice, and call start_final_introduction."
+        : "Respect her choice warmly with zero pressure and gently guide the conversation to the next memory stage.";
       try {
         session.sendRealtimeInput({
-          text: "(App note: she chose not to record her personal memory. Respect her choice gracefully with zero pressure, let her know there is still something special prepared directly in his own voice, and call start_final_introduction.)"
+          text: `(App note: she chose not to add a saved response for ${memoryId || "this memory"}. ${nextHint})`
         });
       } catch {}
     }
@@ -82,7 +100,7 @@ const journey = createJourney({
   onIntroducing: (on) => { document.body.dataset.journey = on ? "introducing" : "preparing"; },
   onReady: () => openVoiceMessageStage(),
   onGoodbye: () => { cleanup(); stopAllAudio(); clearCaptions(); setState("ready"); showScreen("end"); },
-  onPromptMemoryRecording: () => recipientRecorder.prompt()
+  onPromptMemoryResponse: (payload) => recipientRecorder.prompt(payload)
 });
 
 // ─── STAGE 4: PERSONAL VOICE MESSAGE ───
@@ -119,7 +137,28 @@ const voicePlayer = createVoiceMessagePlayer($("voiceMessagePlayer"), {
   }
 });
 
-// ─── INTEGRATED MUSIC & MEMORY THEATRE (SINGLE AUDIO INSTANCE) ───
+// ─── INTEGRATED MUSIC & MEMORY THEATRE → IMMEDIATE FINAL VIDEO COORDINATOR ───
+let galleryView = null;
+let videoStageView = null;
+let hasShownTheatreIntro = false;
+let mediaState = { photosDone: false, musicDone: false, videoStarted: false, hasVideos: false };
+
+const maybeLaunchVideo = () => {
+  if (document.body.dataset.screen !== "gallery") return;
+  if (!mediaState.hasVideos || mediaState.videoStarted) return;
+  if (mediaState.photosDone && !mediaState.musicDone) {
+    // Keep the final photograph softly visible while remaining music tracks finish.
+    galleryView?.setWaitingForMusic?.(true);
+    return;
+  }
+  if (mediaState.photosDone && mediaState.musicDone) {
+    mediaState.videoStarted = true;
+    galleryView?.setWaitingForMusic?.(false);
+    completeStage("gallery").catch(() => {});
+    openVideoStage({ autoPlay: true });
+  }
+};
+
 const musicExp = createMusicExperience({
   root: $("musicPlayer"),
   miniRoot: $("miniMusicSlot"),
@@ -128,12 +167,14 @@ const musicExp = createMusicExperience({
     cancelVoiceTransition();
     if (startBtn.disabled) cleanup();
     voicePlayer.pause();
+    videoStageView?.pause();
     stopIncomingCall();
+  },
+  onAllTracksEnded: () => {
+    mediaState.musicDone = true;
+    maybeLaunchVideo();
   }
 });
-
-let galleryView = null;
-let hasShownTheatreIntro = false;
 
 async function ensureMediaLoaded() {
   if (cachedMedia) return cachedMedia;
@@ -155,7 +196,7 @@ async function openVoiceMessageStage() {
   showScreen("voice_message");
   try {
     const data = await ensureMediaLoaded();
-    const voiceObj = data.voiceMessage || (data.url ? { url: data.url, duration: data.duration, peaks: data.peaks } : null);
+    const voiceObj = data.voiceMessage || (data.url ? { url: data.url, duration: data.duration, peaks: data.peaks, transcript: data.transcript } : null);
     const alreadyHeard = known.listened || (known.completedStages || []).includes("voice_message");
     $("toMusicBtn").hidden = !alreadyHeard && Boolean(voiceObj?.url);
     voicePlayer.load(voiceObj, alreadyHeard);
@@ -168,27 +209,69 @@ async function openVoiceMessageStage() {
 async function openGalleryStage({ autoPlayMusic = true } = {}) {
   cancelVoiceTransition();
   cleanup();
+  videoStageView?.destroy();
+  videoStageView = null;
   stopAllAudio({ keepMusic: true });
   lastActiveScreen = "gallery";
   showScreen("gallery");
   try {
     const data = await ensureMediaLoaded();
-    // Ensure server progress records integrated experience reached (backward-compatible with music + gallery).
+    const tracks = Array.isArray(data.musicTracks) ? data.musicTracks.filter((t) => t?.url) : [];
+    const videos = Array.isArray(data.videos) ? data.videos.filter((v) => v?.url) : [];
+    mediaState = {
+      photosDone: false,
+      musicDone: tracks.length === 0,
+      videoStarted: false,
+      hasVideos: videos.length > 0
+    };
     completeStage("music").catch(() => {});
-    musicExp.load(data.musicTracks || []);
+    musicExp.load(tracks);
     musicExp.enterBackgroundMode({ autoPlay: autoPlayMusic });
     galleryView?.destroy();
     const showIntro = !hasShownTheatreIntro;
     hasShownTheatreIntro = true;
     galleryView = createPhotoGallery($("photoGallery"), {
       photos: data.photos || [],
-      videos: data.videos || [],
       finalMessage: data.finalMessage || "",
       showIntro,
-      onVideoPlay: () => musicExp.pause()
+      onSequenceComplete: () => {
+        mediaState.photosDone = true;
+        maybeLaunchVideo();
+      }
     });
   } catch (err) {
     $("photoGallery").textContent = err?.message || "Could not load your memories right now. Check your internet and refresh.";
+  }
+}
+
+async function openVideoStage({ autoPlay = true } = {}) {
+  cancelVoiceTransition();
+  cleanup();
+  galleryView?.destroy();
+  galleryView = null;
+  musicExp.leaveBackgroundMode();
+  stopAllAudio({ keepVideo: true });
+  lastActiveScreen = "video";
+  showScreen("video");
+  try {
+    const data = await ensureMediaLoaded();
+    const videos = Array.isArray(data.videos) ? data.videos.filter((v) => v?.url) : [];
+    videoStageView?.destroy();
+    videoStageView = createVideoStage($("videoStage"), {
+      videos,
+      autoPlay,
+      beforePlay: () => {
+        if (startBtn.disabled) cleanup();
+        musicExp.pause();
+        voicePlayer.pause();
+        stopIncomingCall();
+      },
+      onAllComplete: () => {
+        completeStage("video").catch(() => {});
+      }
+    });
+  } catch (err) {
+    $("videoStage").textContent = err?.message || "Could not load the final video right now. Check your internet and refresh.";
   }
 }
 
@@ -204,7 +287,7 @@ const STATES = {
   ready: "Ready",
   connecting: "Connecting…",
   listening: "Listening",
-  responding: "", // subtle visual feedback only — never displays "Thinking..."
+  responding: "", // subtle visual glow only — no status label
   speaking: "Speaking",
   muted: "Microphone muted",
   mic_required: "Microphone permission required",
@@ -255,7 +338,7 @@ const startSilenceWatch = () => {
   lastActivityAt = Date.now();
   silenceNudges = 0;
   silenceTimer = setInterval(() => {
-    if (!session || journey.introducing || isMuted || activeSources.size > 0) return;
+    if (!session || journey.introducing || isMuted || activeSources.size > 0 || recipientRecorder.isOpen()) return;
     if (!inState("listening") || !hasLiveMicTrack()) return;
     if (silenceNudges >= MAX_SILENCE_NUDGES) return;
     const elapsed = Date.now() - lastActivityAt;
@@ -769,10 +852,13 @@ const welcomePlayer = createWelcomePlayer({
 $("toMusicBtn")?.addEventListener("click", () => openGalleryStage({ autoPlayMusic: true }));
 $("backToVoiceBtn")?.addEventListener("click", () => openVoiceMessageStage());
 $("replayVoiceFromGalleryBtn")?.addEventListener("click", () => openVoiceMessageStage());
+$("replayMemoriesFromVideoBtn")?.addEventListener("click", () => openGalleryStage({ autoPlayMusic: true }));
 $("voiceEndBtn")?.addEventListener("click", () => { cancelVoiceTransition(); stopAllAudio(); showScreen("end"); });
 $("musicEndBtn")?.addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
 $("readyEndBtn")?.addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
+$("videoEndBtn")?.addEventListener("click", () => { stopAllAudio(); showScreen("end"); });
 $("talkBtn")?.addEventListener("click", () => { stopAllAudio(); lastActiveScreen = "call"; showScreen("call"); startCall(); });
+$("talkFromVideoBtn")?.addEventListener("click", () => { stopAllAudio(); lastActiveScreen = "call"; showScreen("call"); startCall(); });
 
 $("fallbackBtn").addEventListener("click", async () => {
   cleanup();
@@ -782,7 +868,8 @@ $("fallbackBtn").addEventListener("click", async () => {
 
 $("returnBtn").addEventListener("click", () => {
   setState("ready");
-  if (lastActiveScreen === "gallery" || lastActiveScreen === "music") openGalleryStage({ autoPlayMusic: true });
+  if (lastActiveScreen === "video") openVideoStage({ autoPlay: false });
+  else if (lastActiveScreen === "gallery" || lastActiveScreen === "music") openGalleryStage({ autoPlayMusic: true });
   else if (lastActiveScreen === "voice_message") openVoiceMessageStage();
   else if (lastActiveScreen === "incoming_call") showIncomingCall();
   else showScreen(lastActiveScreen === "call" ? "call" : "welcome");
@@ -825,6 +912,9 @@ if (preview) {
 
     if (result === "ready") {
       stopAllAudio({ destroyWelcome: true });
+      if (expStage === "video") {
+        return openVideoStage({ autoPlay: false });
+      }
       if (expStage === "gallery" || expStage === "music" || known.listened) {
         return openGalleryStage({ autoPlayMusic: true });
       }

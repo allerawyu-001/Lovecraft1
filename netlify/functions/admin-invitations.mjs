@@ -54,6 +54,10 @@ export default handler(async (body, request, context) => {
         expiresAt: d.data().expiresAt,
         lastUsedAt: d.data().lastUsedAt,
         journeyStage: d.data().journeyStage || "connection",
+        conversationStage: d.data().conversationStage || null,
+        experienceStage: d.data().experienceStage || null,
+        memoryResponseCount: d.data().memoryResponseCount || 0,
+        memoryProgress: d.data().memoryProgress || null,
         listened: Boolean(d.data().listenedAt),
         recipientRecording: d.data().recipientRecording ? {
           duration: d.data().recipientRecording.duration,

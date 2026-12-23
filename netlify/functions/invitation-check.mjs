@@ -1,11 +1,13 @@
 import { handler, limitByIp, resolveInvitation } from "../lib/security.mjs";
-import { EXPERIENCE_STAGES } from "../lib/journey.mjs";
+import { EXPERIENCE_STAGES, normalizeConversationStage, mergeMemoryProgress } from "../lib/journey.mjs";
 import { mediaFlagsFor } from "../lib/media.mjs";
 
 export default handler(async (body, request, context) => {
   await limitByIp(context, "check", 30);
   const { invitation, experience } = await resolveInvitation(body.invitation);
   const stage = invitation?.journeyStage || "connection";
+  const conversationStage = normalizeConversationStage(invitation?.conversationStage, stage);
+  const memoryProgress = mergeMemoryProgress(invitation?.memoryProgress);
   const completedRaw = Array.isArray(invitation?.completedStages) ? invitation.completedStages : [];
   const completedSet = new Set(completedRaw.filter((s) => EXPERIENCE_STAGES.includes(s)));
 
@@ -14,7 +16,7 @@ export default handler(async (body, request, context) => {
     completedSet.add("welcome");
     completedSet.add("incoming_call");
     completedSet.add("conversation");
-  } else if (stage !== "connection") {
+  } else if (stage !== "connection" || conversationStage !== "MESSENGER_INTRODUCTION") {
     completedSet.add("welcome");
     completedSet.add("incoming_call");
   }
@@ -34,6 +36,9 @@ export default handler(async (body, request, context) => {
   return {
     valid: true,
     stage,
+    conversationStage,
+    memoryProgress,
+    memoryResponseCount: invitation?.memoryResponseCount || 0,
     experienceStage,
     completedStages: EXPERIENCE_STAGES.filter((s) => completedSet.has(s)),
     welcomeVoice,

@@ -554,6 +554,7 @@ export async function playable(media = {}) {
     peaks: track.peaks,
     mimeType: track.mimeType || undefined,
     size: track.size || undefined,
+    ...(track.transcript && Array.isArray(track.transcript.segments) ? { transcript: track.transcript } : {}),
     url: signedAssetUrl(track)
   });
 
@@ -568,6 +569,7 @@ export async function playable(media = {}) {
       size: voiceMessage.size || undefined,
       fileName: voiceMessage.fileName || undefined,
       peaks: voiceMessage.peaks,
+      ...(voiceMessage.transcript && Array.isArray(voiceMessage.transcript.segments) ? { transcript: voiceMessage.transcript } : {}),
       url: signedAssetUrl(voiceMessage)
     }),
     hasAudio: Boolean(voiceMessage),

@@ -1,38 +1,56 @@
-// Recipient Personal Memory Recording modal, consent, MediaRecorder, review player and secure upload.
-import { uploadRecipientRecording } from "./access.js";
+// Memory-scoped Response Collection Pop-up (written response + optional voice recording).
+// Appears ONLY after the AI has finished speaking. Never auto-submits or saves incomplete drafts.
+import { submitMemoryResponse, declineMemoryResponse } from "./access.js";
 
-export function createRecipientRecorder({ getStream, onSubmitted, onDeclined }) {
+const MEMORY_TITLES = {
+  memory_1: "Memory 1 — Entering 2026 Together",
+  memory_2: "Memory 2 — The Visit and the Conversation",
+  memory_3: "Memory 3 — The Night of the Stolen Phone",
+  open_memories: "Open Memories — Anything Else You Remember"
+};
+
+const DEFAULT_PROMPTS = {
+  memory_1: "Is there anything else you remember about entering 2026 together — a word, a topic you talked about, or a small detail?",
+  memory_2: "Is there anything else you remember about that visit or your conversation?",
+  memory_3: "Is there anything else you remember or would like to share about that night? Only share whatever feels comfortable.",
+  open_memories: "Are there any other special moments or words you'd like to share and save for him?"
+};
+
+export function createRecipientRecorder({ getStream, onSubmitted = () => {}, onDeclined = () => {} }) {
   let dialog = null;
   let mediaRecorder = null;
+  let ownedMicStream = null;
   let audioChunks = [];
   let recordedBlob = null;
   let recordedUrl = null;
   let timerInterval = null;
   let seconds = 0;
   let isPaused = false;
+  let activeMemoryId = "open_memories";
+  let activePrompt = "";
+  let draftText = "";
+
+  const escapeHtml = (str) =>
+    String(str || "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
 
   function createDialog() {
     if (dialog) return dialog;
     dialog = document.createElement("dialog");
-    dialog.className = "lc-confirm recipient-recorder-dialog";
-    dialog.setAttribute("aria-label", "Personal Memory Recording");
+    dialog.className = "lc-confirm memory-response-dialog";
+    dialog.setAttribute("aria-label", "Share Your Memory");
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      handleDiscardAndClose();
+    });
     document.body.append(dialog);
     return dialog;
   }
 
-  function renderContent(htmlContent, setupHandlers) {
+  function renderContent(html, setup) {
     const d = createDialog();
-    d.innerHTML = htmlContent;
-    setupHandlers(d);
+    d.innerHTML = html;
+    setup(d);
     if (!d.open) d.showModal();
-  }
-
-  function closeModal() {
-    if (dialog && dialog.open) {
-      dialog.close();
-    }
-    stopTimer();
-    cleanupRecorder();
   }
 
   function stopTimer() {
@@ -47,124 +65,222 @@ export function createRecipientRecorder({ getStream, onSubmitted, onDeclined }) 
       try { mediaRecorder.stop(); } catch {}
     }
     mediaRecorder = null;
+    if (ownedMicStream) {
+      ownedMicStream.getTracks().forEach((t) => t.stop());
+      ownedMicStream = null;
+    }
+  }
+
+  function revokeRecordingUrl() {
+    if (recordedUrl) {
+      try { URL.revokeObjectURL(recordedUrl); } catch {}
+      recordedUrl = null;
+    }
+  }
+
+  function resetDraft() {
+    draftText = "";
+    recordedBlob = null;
+    seconds = 0;
+    isPaused = false;
+    audioChunks = [];
+    revokeRecordingUrl();
+  }
+
+  function closeModal() {
+    stopTimer();
+    cleanupRecorder();
+    if (dialog && dialog.open) dialog.close();
+  }
+
+  function handleDiscardAndClose() {
+    const memId = activeMemoryId;
+    resetDraft();
+    closeModal();
+    declineMemoryResponse(memId).catch(() => {});
+    onDeclined(memId);
   }
 
   function blobToBase64(blob) {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onloadend = () => {
-        const base64String = reader.result.split(",")[1];
-        resolve(base64String);
+        const res = String(reader.result || "");
+        const idx = res.indexOf(",");
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
       };
       reader.onerror = reject;
       reader.readAsDataURL(blob);
     });
   }
 
-  // 1. Consent Prompt Stage
-  function showConsent(errorNote = "") {
+  // Step 1: Write and/or optionally attach a voice recording
+  function showComposer(errorNote = "") {
+    const title = MEMORY_TITLES[activeMemoryId] || MEMORY_TITLES.open_memories;
+    const prompt = activePrompt || DEFAULT_PROMPTS[activeMemoryId] || DEFAULT_PROMPTS.open_memories;
+    const hasAudio = Boolean(recordedBlob && recordedUrl);
+
     renderContent(`
-      <div style="font-family: inherit; color: var(--plum);">
-        <h2 style="margin-top: 0; font-family: 'Playfair Display', Georgia, serif; color: var(--onion); font-size: 1.35rem;">Tunanin Ki na Musamman... ❤️</h2>
-        <p style="font-size: 0.95rem; line-height: 1.55; color: #333;">
-          To, akwai wani abu kuma da yake so in tambaye ki. Ya gaya mini cewa kun yi wasu lokuta na musamman tare. Amma yanzu yana so in ji daga gare ki: akwai wasu lokuta da kuka yi tare da shi waɗanda har yanzu suke da muhimmanci a gare ki?
-        </p>
-        <p style="font-size: 0.92rem; line-height: 1.5; color: #444; font-style: italic;">
-          "Ina so ki ba ni labarinsu a madadin sa, ko da ƙananan abubuwa ne. Ki faɗi abin da yake zuciyarki kawai. Idan kin yarda, zan yi recording na abin da za ki faɗa, sannan in aika masa da muryarki domin shi ma ya ji."
-        </p>
-        ${errorNote ? `<p role="alert" style="font-size:0.86rem;color:#9c1f19;background:#fff4f4;border-radius:8px;padding:8px 10px;margin:8px 0;">${errorNote}</p>` : ""}
-        <p style="font-size: 0.88rem; font-weight: 600; color: var(--onion); margin: 12px 0 16px;">
-          Kina so mu fara recording? (Your voice will be recorded on his behalf and shared with him.)
-        </p>
-        <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end;">
-          <button type="button" id="declineBtn" style="padding: 10px 18px; border-radius: 20px; border: 1px solid var(--soft); background: transparent; color: var(--plum); font-weight: 600; cursor: pointer;">A'a, na gode</button>
-          <button type="button" id="agreeBtn" class="gold" style="padding: 10px 20px; border-radius: 20px; border: none; font-weight: 700; cursor: pointer;">Eh, ina so in yi recording</button>
+      <div class="mr-sheet">
+        <p class="mr-kicker">${escapeHtml(title)}</p>
+        <h2 class="mr-title">Share what you remember</h2>
+        <p class="mr-prompt">${escapeHtml(prompt)}</p>
+        ${errorNote ? `<p role="alert" class="mr-error">${escapeHtml(errorNote)}</p>` : ""}
+
+        <label class="mr-label" for="mrTextarea">Write your memory (optional if you record voice)</label>
+        <textarea id="mrTextarea" class="mr-textarea" rows="4" maxlength="3000" placeholder="Write anything you remember — even a word or a small feeling…">${escapeHtml(draftText)}</textarea>
+        <div class="mr-char-row"><span id="mrCharCount">${draftText.length}</span> / 3000</div>
+
+        <div class="mr-audio-box">
+          ${hasAudio
+            ? `<div class="mr-audio-attached">
+                 <span class="mr-audio-tag">Voice note attached (${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")})</span>
+                 <audio controls src="${recordedUrl}" class="mr-audio-player"></audio>
+                 <div class="mr-row-sm">
+                   <button type="button" id="mrReRecordBtn" class="quiet mr-btn-sm">Re-record</button>
+                   <button type="button" id="mrRemoveAudioBtn" class="quiet mr-btn-sm">Remove voice</button>
+                 </div>
+               </div>`
+            : `<button type="button" id="mrStartRecBtn" class="quiet mr-btn-rec">🎙 Record an optional voice note</button>
+               <small class="mr-consent-note">Recording starts only if you tap the button above. Nothing is saved until you click Submit.</small>`}
+        </div>
+
+        <div class="mr-actions">
+          <button type="button" id="mrSkipBtn" class="quiet mr-btn">Nothing to add</button>
+          <button type="button" id="mrReviewBtn" class="gold mr-btn">Review &amp; Submit</button>
         </div>
       </div>
     `, (d) => {
-      d.querySelector("#declineBtn").onclick = () => {
-        closeModal();
-        onDeclined();
+      const textarea = d.querySelector("#mrTextarea");
+      const counter = d.querySelector("#mrCharCount");
+      textarea.oninput = () => {
+        draftText = textarea.value;
+        counter.textContent = String(draftText.length);
       };
-      d.querySelector("#agreeBtn").onclick = () => {
-        startRecordingStage();
+
+      const startRecBtn = d.querySelector("#mrStartRecBtn");
+      if (startRecBtn) {
+        startRecBtn.onclick = () => {
+          draftText = textarea.value;
+          startRecordingStage();
+        };
+      }
+      const reRecBtn = d.querySelector("#mrReRecordBtn");
+      if (reRecBtn) {
+        reRecBtn.onclick = () => {
+          draftText = textarea.value;
+          startRecordingStage();
+        };
+      }
+      const removeAudioBtn = d.querySelector("#mrRemoveAudioBtn");
+      if (removeAudioBtn) {
+        removeAudioBtn.onclick = () => {
+          draftText = textarea.value;
+          recordedBlob = null;
+          seconds = 0;
+          revokeRecordingUrl();
+          showComposer();
+        };
+      }
+
+      d.querySelector("#mrSkipBtn").onclick = () => handleDiscardAndClose();
+      d.querySelector("#mrReviewBtn").onclick = () => {
+        draftText = textarea.value;
+        if (!draftText.trim() && !recordedBlob) {
+          showComposer("Write a few words or record a voice note first — or tap “Nothing to add” to continue.");
+          return;
+        }
+        showReviewStage();
       };
     });
   }
 
-  // 2. Recording Stage
+  // Step 2: Optional Voice Recording
   async function startRecordingStage() {
     audioChunks = [];
     seconds = 0;
     isPaused = false;
+    cleanupRecorder();
 
-    let stream;
+    let stream = null;
     try {
-      stream = typeof getStream === "function" ? getStream() : null;
-      if (!stream || !stream.active) {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const liveStream = typeof getStream === "function" ? getStream() : null;
+      if (liveStream && liveStream.active && liveStream.getAudioTracks().some((t) => t.readyState === "live")) {
+        stream = liveStream;
+      } else {
+        ownedMicStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream = ownedMicStream;
       }
     } catch {
-      showConsent("Microphone access is needed to record your message. Allow microphone permission in your browser, then try again.");
+      showComposer("Microphone permission is needed to record voice. You can allow it or just write your response instead.");
       return;
     }
 
-    const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find(t => MediaRecorder.isTypeSupported(t)) || "";
+    if (typeof MediaRecorder === "undefined") {
+      showComposer("Voice recording isn’t supported in this browser. You can still write your response.");
+      return;
+    }
+
+    const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"].find((t) =>
+      MediaRecorder.isTypeSupported?.(t)
+    ) || "";
     try {
       mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : {});
-    } catch (e) {
+    } catch {
       mediaRecorder = new MediaRecorder(stream);
     }
 
     mediaRecorder.ondataavailable = (e) => {
       if (e.data && e.data.size > 0) audioChunks.push(e.data);
     };
-
     mediaRecorder.onstop = () => {
       stopTimer();
-      recordedBlob = new Blob(audioChunks, { type: mediaRecorder.mimeType || "audio/webm" });
-      if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-      recordedUrl = URL.createObjectURL(recordedBlob);
-      showReviewStage();
+      const recordedType = mediaRecorder?.mimeType || mimeType || "audio/webm";
+      if (ownedMicStream) {
+        ownedMicStream.getTracks().forEach((t) => t.stop());
+        ownedMicStream = null;
+      }
+      if (audioChunks.length && seconds >= 1) {
+        recordedBlob = new Blob(audioChunks, { type: recordedType });
+        revokeRecordingUrl();
+        recordedUrl = URL.createObjectURL(recordedBlob);
+      } else if (audioChunks.length) {
+        recordedBlob = new Blob(audioChunks, { type: recordedType });
+        seconds = 1;
+        revokeRecordingUrl();
+        recordedUrl = URL.createObjectURL(recordedBlob);
+      }
+      showComposer();
     };
 
     mediaRecorder.start(250);
 
     renderContent(`
-      <div style="text-align: center; color: var(--plum);">
-        <div style="display: inline-flex; align-items: center; gap: 8px; background: rgba(179,0,0,0.1); color: #b30000; padding: 6px 14px; border-radius: 20px; font-weight: 700; font-size: 0.9rem; margin-bottom: 12px;">
-          <span style="width: 10px; height: 10px; background: #b30000; border-radius: 50%; display: inline-block; animation: pulse 1s infinite;"></span>
-          Recording Your Memory (<span id="recTimer">0:00</span>)
+      <div class="mr-sheet mr-center">
+        <div class="mr-rec-pill">
+          <span class="mr-rec-dot"></span>
+          Recording (<span id="mrRecTimer">0:00</span>)
         </div>
-        <p style="font-size: 0.92rem; color: #444; margin: 0 0 16px;">
-          Speak freely about your special moments. You can pause, resume, or stop whenever you are ready.
-        </p>
-        <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
-          <button type="button" id="pauseResumeBtn" style="padding: 10px 18px; border-radius: 20px; border: 1px solid var(--onion); background: transparent; color: var(--onion); font-weight: 600; cursor: pointer;">Pause</button>
-          <button type="button" id="stopRecBtn" class="gold" style="padding: 10px 22px; border-radius: 20px; border: none; font-weight: 700; cursor: pointer;">Finish Recording</button>
+        <p class="mr-prompt">Speak freely. You can pause, resume, or finish whenever you’re ready. Nothing is sent until you review and click Submit.</p>
+        <div class="mr-actions mr-actions-center">
+          <button type="button" id="mrPauseBtn" class="quiet mr-btn">Pause</button>
+          <button type="button" id="mrStopRecBtn" class="gold mr-btn">Finish Recording</button>
         </div>
       </div>
-      <style>
-        @keyframes pulse { 0% { opacity: 1; transform: scale(1); } 50% { opacity: 0.4; transform: scale(1.2); } 100% { opacity: 1; transform: scale(1); } }
-      </style>
     `, (d) => {
-      const timerEl = d.querySelector("#recTimer");
+      const timerEl = d.querySelector("#mrRecTimer");
       stopTimer();
       timerInterval = setInterval(() => {
         if (!isPaused) {
           seconds++;
-          const mins = Math.floor(seconds / 60);
-          const secs = seconds % 60;
-          timerEl.textContent = `${mins}:${secs < 10 ? "0" : ""}${secs}`;
-          if (seconds >= 180) {
-            // Max 3 minutes
-            stopRecordingStage();
-          }
+          timerEl.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+          if (seconds >= 180) stopRecording();
         }
       }, 1000);
 
-      const pauseBtn = d.querySelector("#pauseResumeBtn");
+      const pauseBtn = d.querySelector("#mrPauseBtn");
       pauseBtn.onclick = () => {
+        if (!mediaRecorder) return;
         if (isPaused) {
           isPaused = false;
           mediaRecorder.resume();
@@ -176,98 +292,118 @@ export function createRecipientRecorder({ getStream, onSubmitted, onDeclined }) 
         }
       };
 
-      d.querySelector("#stopRecBtn").onclick = () => {
-        stopRecordingStage();
-      };
+      d.querySelector("#mrStopRecBtn").onclick = () => stopRecording();
     });
   }
 
-  function stopRecordingStage() {
+  function stopRecording() {
     stopTimer();
     if (mediaRecorder && mediaRecorder.state !== "inactive") {
       mediaRecorder.stop();
+    } else {
+      showComposer();
     }
   }
 
-  // 3. Review & Playback Stage
+  // Step 3: Review before explicit submission (edit, discard, or submit)
   function showReviewStage() {
+    const title = MEMORY_TITLES[activeMemoryId] || MEMORY_TITLES.open_memories;
+    const trimmed = draftText.trim();
+    const hasAudio = Boolean(recordedBlob && recordedUrl);
+
     renderContent(`
-      <div style="text-align: center; color: var(--plum);">
-        <h2 style="margin-top: 0; font-family: 'Playfair Display', Georgia, serif; color: var(--onion); font-size: 1.3rem;">Listen to Your Recording</h2>
-        <p style="font-size: 0.9rem; color: #444; margin-bottom: 12px;">
-          Duration: ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}. You can listen, re-record, or send it to him.
-        </p>
-        <audio controls src="${recordedUrl}" style="width: 100%; margin: 8px 0 16px; border-radius: 8px;"></audio>
-        <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
-          <button type="button" id="rerecordBtn" style="padding: 9px 16px; border-radius: 20px; border: 1px solid var(--soft); background: transparent; color: var(--plum); font-weight: 600; cursor: pointer;">Re-record</button>
-          <button type="button" id="submitRecBtn" class="gold" style="padding: 9px 20px; border-radius: 20px; border: none; font-weight: 700; cursor: pointer;">Send to Him ❤️</button>
+      <div class="mr-sheet">
+        <p class="mr-kicker">${escapeHtml(title)}</p>
+        <h2 class="mr-title">Review before submitting</h2>
+        ${trimmed ? `<blockquote class="mr-review-text">${escapeHtml(trimmed)}</blockquote>` : ""}
+        ${hasAudio ? `<div class="mr-audio-attached"><span class="mr-audio-tag">Voice note (${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")})</span><audio controls src="${recordedUrl}" class="mr-audio-player"></audio></div>` : ""}
+        <p class="mr-consent-note">This will be saved for the creator under <strong>${escapeHtml(title)}</strong>. Nothing is submitted until you press Submit.</p>
+        <div class="mr-actions">
+          <button type="button" id="mrDiscardBtn" class="quiet mr-btn">Discard</button>
+          <button type="button" id="mrEditBtn" class="quiet mr-btn">Edit</button>
+          <button type="button" id="mrSubmitBtn" class="gold mr-btn">Submit Response</button>
         </div>
       </div>
     `, (d) => {
-      d.querySelector("#rerecordBtn").onclick = () => {
-        startRecordingStage();
-      };
-      d.querySelector("#submitRecBtn").onclick = async () => {
-        await uploadStage(d);
-      };
+      d.querySelector("#mrEditBtn").onclick = () => showComposer();
+      d.querySelector("#mrDiscardBtn").onclick = () => handleDiscardAndClose();
+      d.querySelector("#mrSubmitBtn").onclick = () => submitStage();
     });
   }
 
-  // 4. Upload Stage with Failure Recovery
-  async function uploadStage(d) {
-    d.innerHTML = `
-      <div style="text-align: center; color: var(--plum); padding: 12px;">
-        <div style="display: inline-block; width: 28px; height: 28px; border: 3px solid var(--gold); border-top-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 10px;"></div>
-        <h3 style="margin: 0 0 6px; font-family: 'Playfair Display', Georgia, serif;">Sending your memories…</h3>
-        <p style="font-size: 0.88rem; color: #555;">Please wait while your voice message is securely delivered.</p>
+  // Step 4: Submit with retry recovery (preserves draft on network failure)
+  async function submitStage() {
+    const memId = activeMemoryId;
+    const trimmed = draftText.trim();
+    const hasAudio = Boolean(recordedBlob);
+
+    renderContent(`
+      <div class="mr-sheet mr-center">
+        <div class="mr-spinner" aria-hidden="true"></div>
+        <h3 class="mr-title">Saving your memory…</h3>
+        <p class="mr-prompt">Please wait while your response is securely saved.</p>
       </div>
-      <style>@keyframes spin { to { transform: rotate(360deg); } }</style>
-    `;
+    `, () => {});
 
     try {
-      const base64Audio = await blobToBase64(recordedBlob);
-      await uploadRecipientRecording(base64Audio, seconds, recordedBlob.type || "audio/webm");
+      let audioData = "";
+      let mimeType = "";
+      if (hasAudio) {
+        audioData = await blobToBase64(recordedBlob);
+        mimeType = recordedBlob.type || "audio/webm";
+      }
+      await submitMemoryResponse({
+        memoryId: memId,
+        text: trimmed,
+        audioData,
+        duration: hasAudio ? Math.max(1, seconds) : 0,
+        mimeType
+      });
 
-      d.innerHTML = `
-        <div style="text-align: center; color: var(--plum); padding: 12px;">
-          <h2 style="margin-top: 0; font-family: 'Playfair Display', Georgia, serif; color: var(--onion);">An karɓa da kyau! ❤️</h2>
-          <p style="font-size: 0.95rem; line-height: 1.5; color: #333; margin: 12px 0;">
-            Na gode da kika raba waɗannan tunanin da ni. Na san akwai abubuwan da suke da muhimmanci a zuciyarki. Zan tabbatar an isar masa da saƙonki.
-          </p>
-          <button type="button" id="doneBtn" class="gold" style="padding: 10px 24px; border-radius: 20px; border: none; font-weight: 700; cursor: pointer; margin-top: 8px;">Ci gaba</button>
+      resetDraft();
+      renderContent(`
+        <div class="mr-sheet mr-center">
+          <h2 class="mr-title">An karɓa da kyau! ❤️</h2>
+          <p class="mr-prompt">Your memory has been saved for him. Thank you for sharing that moment.</p>
+          <button type="button" id="mrDoneBtn" class="gold mr-btn">Continue</button>
         </div>
-      `;
-      d.querySelector("#doneBtn").onclick = () => {
-        closeModal();
-        onSubmitted();
-      };
-      setTimeout(() => {
-        closeModal();
-        onSubmitted();
-      }, 4000);
+      `, (d) => {
+        const done = () => {
+          closeModal();
+          onSubmitted(memId, { hasText: Boolean(trimmed), hasAudio });
+        };
+        d.querySelector("#mrDoneBtn").onclick = done;
+        setTimeout(() => {
+          if (dialog?.open) done();
+        }, 3200);
+      });
     } catch (err) {
-      d.innerHTML = `
-        <div style="text-align: center; color: var(--plum); padding: 12px;">
-          <h3 style="margin-top: 0; color: #9c1f19; font-family: 'Playfair Display', Georgia, serif;">Could not send right now</h3>
-          <p style="font-size: 0.9rem; color: #555; margin: 8px 0 16px;">
-            Your recording is safely kept here, but we couldn't reach the server. Check your internet connection and try again.
-          </p>
-          <div style="display: flex; gap: 10px; justify-content: center;">
-            <button type="button" id="retryUploadBtn" class="gold" style="padding: 9px 20px; border-radius: 20px; border: none; font-weight: 700; cursor: pointer;">Try Again</button>
-            <button type="button" id="cancelUploadBtn" style="padding: 9px 16px; border-radius: 20px; border: 1px solid var(--soft); background: transparent; color: var(--plum); font-weight: 600; cursor: pointer;">Cancel</button>
+      renderContent(`
+        <div class="mr-sheet mr-center">
+          <h3 class="mr-title mr-err-title">Could not save right now</h3>
+          <p class="mr-prompt">${escapeHtml(err?.message || "Your draft is still safe here. Check your internet and try again.")}</p>
+          <div class="mr-actions mr-actions-center">
+            <button type="button" id="mrBackReviewBtn" class="quiet mr-btn">Back to Review</button>
+            <button type="button" id="mrRetryBtn" class="gold mr-btn">Try Again</button>
           </div>
         </div>
-      `;
-      d.querySelector("#retryUploadBtn").onclick = () => uploadStage(d);
-      d.querySelector("#cancelUploadBtn").onclick = () => showReviewStage();
+      `, (d) => {
+        d.querySelector("#mrBackReviewBtn").onclick = () => showReviewStage();
+        d.querySelector("#mrRetryBtn").onclick = () => submitStage();
+      });
     }
   }
 
   return {
-    prompt() {
-      showConsent();
+    prompt(opts = {}) {
+      activeMemoryId = MEMORY_TITLES[opts?.memoryId] ? opts.memoryId : "open_memories";
+      activePrompt = typeof opts?.prompt === "string" ? opts.prompt.trim() : "";
+      resetDraft();
+      showComposer();
     },
+    isOpen: () => Boolean(dialog && dialog.open),
     destroy() {
+      resetDraft();
       closeModal();
       if (dialog) {
         dialog.remove();

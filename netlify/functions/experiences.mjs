@@ -1,5 +1,5 @@
 import { HttpError, handler, db, limitByIp, requireCreatorAccess, logEvent } from "../lib/security.mjs";
-import { validate, view } from "../lib/experience.mjs";
+import { validate, view, mergePersonalizationPatch } from "../lib/experience.mjs";
 import { publishProblem, removeAll } from "../lib/media.mjs";
 
 const NOT_FOUND = () => new HttpError(404, "Not found.");
@@ -61,7 +61,10 @@ export default handler(async (body, request, context) => {
     let change;
     if (body.action === "save") {
       if (status === "published" && !fields.recipientName) throw new HttpError(400, "A published experience needs her name.");
-      change = { ...fields, status, updatedAt: now };
+      const mergedProfile = old?.personalization
+        ? mergePersonalizationPatch(old.personalization, body.data?.personalization)
+        : fields.personalization;
+      change = { ...fields, personalization: mergedProfile, status, updatedAt: now };
     } else if (body.action === "publish") {
       if (!old.recipientName) throw new HttpError(400, "Add her name and save before publishing.");
       const problem = await publishProblem(old.media);

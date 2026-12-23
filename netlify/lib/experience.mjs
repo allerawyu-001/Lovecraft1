@@ -76,6 +76,23 @@ export function mergePersonalization(saved = null) {
   };
 }
 
+// Safely merge a partial personalization update onto an existing saved profile without erasing omitted fields.
+export function mergePersonalizationPatch(existing = null, incoming = null) {
+  const base = mergePersonalization(existing);
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return base;
+  const out = { ...base };
+  for (const key of PERSONALIZATION_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(incoming, key)) continue;
+    const val = incoming[key];
+    if (Array.isArray(base[key])) {
+      if (Array.isArray(val)) out[key] = list(val, key, key === "preferences" ? 140 : 100, 20);
+    } else if (val !== undefined && val !== null) {
+      out[key] = line(val, key, key === "personalityNotes" ? 600 : 80);
+    }
+  }
+  return out;
+}
+
 function validatePersonalization(value) {
   if (value === undefined || value === null) return mergePersonalization(null);
   if (typeof value !== "object" || Array.isArray(value)) throw bad("recipient profile");

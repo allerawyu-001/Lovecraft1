@@ -112,11 +112,14 @@ export function createPlayer(root, source, onEnded = () => {}, beforePlay = () =
   };
 }
 
-// ─── STAGE 4: CREATOR'S PERSONAL VOICE MESSAGE ───
+// ─── STAGE 4: CREATOR'S PERSONAL VOICE MESSAGE WITH SYNCHRONIZED SUBTITLES ───
 export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePlay = () => {} } = {}) {
   root.innerHTML = `
     <div class="stage-card voice-msg-card">
       <div class="wave" aria-hidden="true">${"<i></i>".repeat(48)}</div>
+      <div class="voice-subtitles" data-subtitles hidden aria-live="polite">
+        <p class="voice-subtitle-line is-idle" data-subtitle-line>Subtitles will appear as he speaks.</p>
+      </div>
       <div class="seek-row">
         <span data-elapsed>0:00</span>
         <input type="range" class="seek-bar" data-seek min="0" max="100" step="0.1" value="0" aria-label="Voice message progress">
@@ -139,9 +142,66 @@ export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePl
   const seek = q("[data-seek]"), elapsedEl = q("[data-elapsed]"), totalEl = q("[data-total]");
   const statusEl = q("[data-status]"), volInput = q("[data-vol]");
   const waveEl = q(".wave"), seekRow = q(".seek-row"), volRow = q(".volume");
+  const subtitlesBox = q("[data-subtitles]"), subtitleLine = q("[data-subtitle-line]");
 
-  let voice = null, completed = false, seeking = false, alive = true;
+  let voice = null, completed = false, seeking = false, alive = true, buffering = false;
+  let segments = [];
+  let activeSegIdx = -1;
+  let rafId = 0;
+
   const say = (t) => { statusEl.textContent = t; };
+
+  const normalizeTranscriptSegments = (transcript) => {
+    const list = transcript?.segments;
+    if (!Array.isArray(list) || !list.length) return [];
+    return list
+      .filter((s) => s && typeof s.text === "string" && s.text.trim() && Number.isFinite(Number(s.start)) && Number.isFinite(Number(s.end)))
+      .map((s) => ({ start: Math.max(0, Number(s.start)), end: Math.max(Number(s.start) + 0.05, Number(s.end)), text: s.text.trim() }))
+      .sort((a, b) => a.start - b.start);
+  };
+
+  const renderSubtitleAt = (t) => {
+    if (!segments.length) {
+      subtitlesBox.hidden = true;
+      return;
+    }
+    subtitlesBox.hidden = false;
+    // Never reveal subtitles before the first segment actually starts or while paused at 0
+    if (audio.paused && t < 0.02) {
+      if (activeSegIdx !== -1) {
+        activeSegIdx = -1;
+        subtitleLine.textContent = "Subtitles will appear as he speaks.";
+        subtitleLine.className = "voice-subtitle-line is-idle";
+      }
+      return;
+    }
+    let found = -1;
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i];
+      if (t >= seg.start && t <= seg.end + 0.12) {
+        found = i;
+        break;
+      }
+      if (t > seg.end && (i === segments.length - 1 ? t <= seg.end + 1.2 : t < segments[i + 1].start)) {
+        // Hold brief gap smoothly without jumping ahead to the next line
+        found = i;
+        break;
+      }
+    }
+    if (found === activeSegIdx) return;
+    activeSegIdx = found;
+    if (found < 0) {
+      subtitleLine.textContent = t < segments[0].start ? "…" : "";
+      subtitleLine.className = "voice-subtitle-line is-idle";
+      return;
+    }
+    subtitleLine.textContent = segments[found].text;
+    subtitleLine.className = "voice-subtitle-line is-active";
+  };
+
+  const stopRaf = () => {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  };
 
   const syncUi = () => {
     const cur = audio.currentTime || 0;
@@ -151,22 +211,44 @@ export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePl
     totalEl.textContent = formatClock(dur);
     const ratio = dur > 0 ? cur / dur : 0;
     bars.forEach((bar, i) => bar.classList.toggle("done", i / 48 < ratio));
+    if (!buffering) renderSubtitleAt(cur);
+  };
+
+  const tick = () => {
+    if (!alive || audio.paused || audio.ended) { rafId = 0; return; }
+    syncUi();
+    rafId = requestAnimationFrame(tick);
   };
 
   audio.ontimeupdate = syncUi;
+  audio.onseeked = () => { activeSegIdx = -2; syncUi(); };
   audio.onloadedmetadata = syncUi;
-  audio.onplaying = () => { playBtn.textContent = "Pause"; say(""); };
-  audio.onpause = () => { if (!audio.ended && voice) playBtn.textContent = "Resume"; };
+  audio.onwaiting = () => { buffering = true; say("Buffering…"); };
+  audio.onplaying = () => {
+    buffering = false;
+    playBtn.textContent = "Pause";
+    say("");
+    stopRaf();
+    rafId = requestAnimationFrame(tick);
+  };
+  audio.onpause = () => {
+    stopRaf();
+    if (!audio.ended && voice) playBtn.textContent = "Resume";
+    syncUi();
+  };
   audio.onerror = () => {
+    stopRaf();
     if (!alive || !audio.getAttribute("src")) return;
     say("The voice message stopped playing. Check your internet and tap Try again.");
     playBtn.textContent = "Try again";
   };
   audio.onended = () => {
+    stopRaf();
+    buffering = false;
     syncUi();
     playBtn.textContent = "Play again";
     replayBtn.hidden = false;
-    say("Thank you for listening. You can replay this anytime or continue below.");
+    say("Thank you for listening. Continuing to your Music & Memories…");
     if (!completed) {
       completed = true;
       onComplete();
@@ -189,7 +271,9 @@ export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePl
     if (!voice?.url) return;
     beforePlay();
     try {
+      activeSegIdx = -2;
       audio.currentTime = 0;
+      renderSubtitleAt(0);
       await audio.play();
       say("");
     } catch {
@@ -200,7 +284,10 @@ export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePl
   seek.oninput = () => { seeking = true; };
   seek.onchange = () => {
     const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (voice?.duration || 0);
-    if (dur > 0) audio.currentTime = (Number(seek.value) / 100) * dur;
+    if (dur > 0) {
+      activeSegIdx = -2;
+      audio.currentTime = (Number(seek.value) / 100) * dur;
+    }
     seeking = false;
     syncUi();
   };
@@ -210,14 +297,23 @@ export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePl
     load(voiceObj, alreadyCompleted = false) {
       voice = voiceObj || null;
       completed = Boolean(alreadyCompleted);
+      segments = normalizeTranscriptSegments(voice?.transcript);
+      activeSegIdx = -2;
+      buffering = false;
+      stopRaf();
       if (!voice?.url) {
-        waveEl.hidden = true; seekRow.hidden = true; volRow.hidden = true;
+        waveEl.hidden = true; seekRow.hidden = true; volRow.hidden = true; subtitlesBox.hidden = true;
         playBtn.hidden = true; replayBtn.hidden = true;
         say("No personal voice message has been uploaded yet. You can continue to the next part.");
         if (!completed) { completed = true; onComplete(); }
         return;
       }
       waveEl.hidden = false; seekRow.hidden = false; volRow.hidden = false;
+      subtitlesBox.hidden = segments.length === 0;
+      if (segments.length > 0) {
+        subtitleLine.textContent = "Subtitles will appear as he speaks.";
+        subtitleLine.className = "voice-subtitle-line is-idle";
+      }
       playBtn.hidden = false; playBtn.textContent = "Play message"; replayBtn.hidden = !completed;
       const peaks = Array.isArray(voice.peaks) ? voice.peaks : [];
       bars.forEach((bar, i) => bar.style.setProperty("--h", peaks[i] ?? 0.35));
@@ -226,8 +322,8 @@ export function createVoiceMessagePlayer(root, { onComplete = () => {}, beforePl
       say(completed ? "You have heard his voice message. Replay it or continue below." : "Press Play to hear his actual voice message.");
       syncUi();
     },
-    pause() { audio.pause(); },
-    destroy() { alive = false; audio.pause(); audio.removeAttribute("src"); root.textContent = ""; }
+    pause() { stopRaf(); audio.pause(); },
+    destroy() { alive = false; stopRaf(); audio.pause(); audio.removeAttribute("src"); root.textContent = ""; }
   };
 }
 
@@ -241,7 +337,7 @@ export const MEMORY_TIMING = {
 };
 
 // ─── INTEGRATED PERSISTENT MUSIC PLAYER (SINGLE AUDIO INSTANCE) ───
-export function createMusicExperience({ root, miniRoot, loop = false, beforePlay = () => {}, onContinue = () => {} } = {}) {
+export function createMusicExperience({ root, miniRoot, loop = false, beforePlay = () => {}, onAllTracksEnded = () => {} } = {}) {
   if (root) {
     root.innerHTML = "";
   }
@@ -466,8 +562,9 @@ export function createMusicExperience({ root, miniRoot, loop = false, beforePlay
       selectTrack(0, true);
     } else {
       completedAll = true;
-      say("All music tracks finished. Replay anytime while enjoying your memories.");
+      say("All music tracks finished.");
       syncUi();
+      onAllTracksEnded();
     }
   };
 
@@ -522,6 +619,8 @@ export function createMusicExperience({ root, miniRoot, loop = false, beforePlay
       }
     },
     hasTracks: () => tracks.length > 0,
+    getTrackCount: () => tracks.length,
+    isComplete: () => completedAll,
     play: () => playCurrent(),
     enterBackgroundMode({ autoPlay = false } = {}) {
       visible = true;
@@ -563,16 +662,14 @@ export function createPhotoGallery(
   root,
   {
     photos = [],
-    videos = [],
     finalMessage = "",
     showIntro = true,
     timing = {},
-    onVideoPlay = () => {}
+    onSequenceComplete = () => {}
   } = {}
 ) {
   const cfg = { ...MEMORY_TIMING, ...timing };
   const validPhotos = Array.isArray(photos) ? photos.filter((p) => p?.url) : [];
-  const validVideos = Array.isArray(videos) ? videos.filter((v) => v?.url) : [];
   const trimmedFinal = String(finalMessage || "").trim();
   const prefersReduced =
     typeof window !== "undefined" &&
@@ -594,10 +691,17 @@ export function createPhotoGallery(
   let currentPhotoFailed = false;
   let currentPhotoLoaded = false;
   let closingShown = false;
+  let sequenceCompleted = false;
   let touchStartX = null;
   let touchStartY = null;
   let lightboxOpen = false;
   let alive = true;
+
+  const markSequenceComplete = () => {
+    if (sequenceCompleted) return;
+    sequenceCompleted = true;
+    onSequenceComplete();
+  };
 
   const durationForPhoto = (p, index) => {
     const isFinal = index === validPhotos.length - 1;
@@ -694,7 +798,7 @@ export function createPhotoGallery(
           <p class="final-text" data-final-text lang="en"></p>
         </article>
 
-        <div class="gallery-videos" data-videos hidden></div>
+        <p class="theatre-waiting-music" data-waiting-music hidden>Staying with this memory until your music finishes…</p>
       </div>
 
       <div class="theatre-lightbox" data-lightbox hidden role="dialog" aria-modal="true" aria-label="Enlarged photograph view">
@@ -737,7 +841,7 @@ export function createPhotoGallery(
   const nextBtn = q("[data-next]");
   const finalCard = q("[data-final-card]");
   const finalText = q("[data-final-text]");
-  const videosBox = q("[data-videos]");
+  const waitingMusicEl = q("[data-waiting-music]");
   const lightboxEl = q("[data-lightbox]");
   const lbClose = q("[data-lb-close]");
   const lbStage = q("[data-lb-stage]");
@@ -787,16 +891,18 @@ export function createPhotoGallery(
 
   function revealClosingMessage() {
     finalTimer = clearTimer(finalTimer);
-    if (!trimmedFinal) return;
-    closingShown = true;
-    finalCard.hidden = false;
-    finalText.textContent = trimmedFinal;
-    revealClosingBtn.hidden = true;
-    requestAnimationFrame(() => finalCard.classList.add("is-revealed"));
+    if (trimmedFinal) {
+      closingShown = true;
+      finalCard.hidden = false;
+      finalText.textContent = trimmedFinal;
+      revealClosingBtn.hidden = true;
+      requestAnimationFrame(() => finalCard.classList.add("is-revealed"));
+    }
     stopAutoLoop();
     remainingMs = 0;
     updateProgressBar();
     syncPauseButton();
+    markSequenceComplete();
   }
 
   function startAutoLoop() {
@@ -804,7 +910,7 @@ export function createPhotoGallery(
     if (!alive || !introDone || photoPaused || lightboxOpen || currentPhotoFailed || !currentPhotoLoaded) return;
     if (!validPhotos.length) return;
     const isFinal = idx === validPhotos.length - 1;
-    if (isFinal && (closingShown || !trimmedFinal)) return;
+    if (isFinal && sequenceCompleted) return;
 
     autoTimer = setInterval(() => {
       if (!alive || !introDone || photoPaused || lightboxOpen || currentPhotoFailed || !currentPhotoLoaded) {
@@ -818,7 +924,7 @@ export function createPhotoGallery(
         if (idx < validPhotos.length - 1) {
           show(idx + 1, { resetTimer: true });
         } else {
-          // Final photograph completed its extended moment — reveal closing note without looping!
+          // Final photograph completed its extended moment — reveal closing note and notify coordinator!
           revealClosingMessage();
         }
       }
@@ -1139,22 +1245,8 @@ export function createPhotoGallery(
       finalText.textContent = trimmedFinal;
       finalCard.classList.add("is-revealed");
     }
-  }
-
-  if (validVideos.length > 0) {
-    videosBox.hidden = false;
-    for (const v of validVideos) {
-      const fig = document.createElement("figure");
-      fig.className = "video-item";
-      const videoEl = document.createElement("video");
-      videoEl.controls = true;
-      videoEl.preload = "metadata";
-      videoEl.playsInline = true;
-      videoEl.src = v.url;
-      videoEl.onplay = () => onVideoPlay();
-      fig.append(videoEl);
-      videosBox.append(fig);
-    }
+    // No photographs to wait for — immediately signal photo sequence complete.
+    setTimeout(() => { if (alive) markSequenceComplete(); }, 0);
   }
 
   return {
@@ -1168,7 +1260,11 @@ export function createPhotoGallery(
       startAutoLoop();
       syncPauseButton();
     },
+    setWaitingForMusic(waiting) {
+      if (waitingMusicEl) waitingMusicEl.hidden = !waiting;
+    },
     isPaused: () => photoPaused,
+    isSequenceComplete: () => sequenceCompleted,
     getCurrentIndex: () => idx,
     destroy() {
       alive = false;
@@ -1178,10 +1274,192 @@ export function createPhotoGallery(
       captionTimer = clearTimer(captionTimer);
       sweepTimer = clearTimer(sweepTimer);
       window.removeEventListener("keydown", onKeyDown);
-      for (const v of videosBox.querySelectorAll("video")) {
-        v.pause();
-        v.removeAttribute("src");
+      root.textContent = "";
+    }
+  };
+}
+
+// ─── STEP 6: DEDICATED FINAL PERSONAL VIDEO STAGE ───
+// Plays strictly after BOTH photos and music have finished. Never sits beneath or alongside photos.
+export function createVideoStage(root, { videos = [], autoPlay = true, onAllComplete = () => {}, beforePlay = () => {} } = {}) {
+  const validVideos = Array.isArray(videos) ? videos.filter((v) => v?.url) : [];
+  if (!validVideos.length) {
+    root.innerHTML = `<div class="video-empty"><p>No personal video was added for this invitation.</p></div>`;
+    return {
+      pause() {},
+      replay() {},
+      destroy() { root.textContent = ""; }
+    };
+  }
+
+  root.innerHTML = `
+    <div class="video-stage">
+      <div class="video-card">
+        <video class="video-stage-el" data-vid playsinline preload="auto" controls></video>
+        <div class="video-autoplay-overlay" data-overlay hidden>
+          <p class="video-autoplay-title">Your final video is ready</p>
+          <p class="video-autoplay-sub">Tap below to play with sound.</p>
+          <button type="button" class="gold" data-tap-play>Tap to play your video</button>
+        </div>
+        <div class="video-error-box" data-err hidden>
+          <p data-err-text>This video couldn’t play right now. Check your internet and try again.</p>
+          <button type="button" class="gold" data-retry>Retry video</button>
+        </div>
+      </div>
+      <div class="video-controls-bar">
+        <div class="video-meta-row">
+          <span data-counter></span>
+          <span data-clock>0:00 / 0:00</span>
+        </div>
+        <p class="video-status" data-status role="status"></p>
+        <div class="video-actions">
+          <button type="button" class="quiet" data-prev hidden>← Previous</button>
+          <button type="button" class="gold" data-toggle>Play</button>
+          <button type="button" class="quiet" data-replay hidden>Replay</button>
+          <button type="button" class="quiet" data-next hidden>Next →</button>
+        </div>
+      </div>
+    </div>`;
+
+  const q = (s) => root.querySelector(s);
+  const videoEl = q("[data-vid]");
+  const overlayEl = q("[data-overlay]");
+  const tapPlayBtn = q("[data-tap-play]");
+  const errBox = q("[data-err]");
+  const errText = q("[data-err-text]");
+  const retryBtn = q("[data-retry]");
+  const counterEl = q("[data-counter]");
+  const clockEl = q("[data-clock]");
+  const statusEl = q("[data-status]");
+  const prevBtn = q("[data-prev]");
+  const toggleBtn = q("[data-toggle]");
+  const replayBtn = q("[data-replay]");
+  const nextBtn = q("[data-next]");
+
+  let idx = 0;
+  let alive = true;
+  let failed = false;
+  let allDone = false;
+
+  const say = (t) => { statusEl.textContent = t; };
+
+  const syncMeta = () => {
+    counterEl.textContent = validVideos.length > 1 ? `Video ${idx + 1} of ${validVideos.length}` : "Personal Video";
+    prevBtn.hidden = validVideos.length <= 1;
+    nextBtn.hidden = validVideos.length <= 1;
+    prevBtn.disabled = idx === 0;
+    nextBtn.disabled = idx >= validVideos.length - 1;
+    const dur = Number.isFinite(videoEl.duration) && videoEl.duration > 0 ? videoEl.duration : (validVideos[idx]?.duration || 0);
+    clockEl.textContent = `${formatClock(videoEl.currentTime || 0)} / ${formatClock(dur)}`;
+    if (videoEl.ended) {
+      toggleBtn.textContent = "Play again";
+      replayBtn.hidden = false;
+    } else if (videoEl.paused) {
+      toggleBtn.textContent = videoEl.currentTime > 0 ? "Resume" : "Play";
+    } else {
+      toggleBtn.textContent = "Pause";
+    }
+  };
+
+  async function tryPlay() {
+    if (!alive || failed) return;
+    beforePlay();
+    try {
+      await videoEl.play();
+      overlayEl.hidden = true;
+      say("");
+      syncMeta();
+    } catch (err) {
+      if (err?.name === "NotAllowedError") {
+        overlayEl.hidden = false;
+        say("Tap to start your video with sound.");
+      } else {
+        failed = true;
+        overlayEl.hidden = true;
+        errBox.hidden = false;
+        say("");
       }
+      syncMeta();
+    }
+  }
+
+  function loadIndex(nextIdx, shouldPlay = true) {
+    idx = Math.max(0, Math.min(validVideos.length - 1, nextIdx));
+    failed = false;
+    errBox.hidden = true;
+    overlayEl.hidden = true;
+    replayBtn.hidden = true;
+    const item = validVideos[idx];
+    say("Loading video…");
+    videoEl.src = item.url;
+    videoEl.load?.();
+    syncMeta();
+    if (shouldPlay) tryPlay();
+    else say("");
+  }
+
+  videoEl.onloadedmetadata = syncMeta;
+  videoEl.ontimeupdate = syncMeta;
+  videoEl.onwaiting = () => { if (!failed) say("Buffering…"); };
+  videoEl.onplaying = () => {
+    failed = false;
+    errBox.hidden = true;
+    overlayEl.hidden = true;
+    say("");
+    syncMeta();
+  };
+  videoEl.onpause = syncMeta;
+  videoEl.onerror = () => {
+    if (!alive || !videoEl.getAttribute("src")) return;
+    failed = true;
+    overlayEl.hidden = true;
+    errBox.hidden = false;
+    errText.textContent = "This video couldn’t load right now. Check your internet connection and tap Retry.";
+    say("");
+  };
+  videoEl.onended = () => {
+    if (failed) return;
+    syncMeta();
+    if (idx < validVideos.length - 1) {
+      loadIndex(idx + 1, true);
+    } else {
+      say("Thank you for watching. You can replay anytime.");
+      replayBtn.hidden = false;
+      if (!allDone) {
+        allDone = true;
+        onAllComplete();
+      }
+    }
+  };
+
+  tapPlayBtn.onclick = () => tryPlay();
+  retryBtn.onclick = () => loadIndex(idx, true);
+  toggleBtn.onclick = () => {
+    if (videoEl.ended) {
+      videoEl.currentTime = 0;
+      tryPlay();
+    } else if (videoEl.paused) {
+      tryPlay();
+    } else {
+      videoEl.pause();
+    }
+  };
+  replayBtn.onclick = () => {
+    allDone = false;
+    loadIndex(0, true);
+  };
+  prevBtn.onclick = () => loadIndex(idx - 1, true);
+  nextBtn.onclick = () => loadIndex(idx + 1, true);
+
+  loadIndex(0, autoPlay);
+
+  return {
+    pause() { videoEl.pause(); },
+    replay() { loadIndex(0, true); },
+    destroy() {
+      alive = false;
+      videoEl.pause();
+      videoEl.removeAttribute("src");
       root.textContent = "";
     }
   };

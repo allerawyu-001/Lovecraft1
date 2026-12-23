@@ -552,11 +552,29 @@ export function createStudio(root, api, onChange) {
     render();
   }
 
-  async function queueVideoFiles(files) {
+  async function queueVideoFiles(files, replaceId = null) {
     if (!info) return;
     const maxVideos = info.limits.videos || 4;
     const maxBytes = info.limits.videoBytes || 50 * 1024 * 1024;
     const maxSec = info.limits.videoSeconds || 300;
+    if (replaceId) {
+      if (uploadingQueue) return;
+      const picked = files[0];
+      if (!picked) return;
+      const contentType = resolveVideoMime(picked);
+      if (!contentType) return say("Unsupported video format. Use MP4, WebM, MOV, or OGG.");
+      if (picked.size > maxBytes) return say(`Video exceeds ${Math.round(maxBytes / (1024 * 1024))} MB.`);
+      const url = URL.createObjectURL(picked);
+      const item = { localId: `vid-${seqId++}`, clientUploadId: newUploadId(), file: picked, fileName: picked.name || `video-${Date.now()}.mp4`, contentType, size: picked.size, url, duration: null, state: "ready", progress: 0, statusText: "", error: "", replaceId };
+      videoQueue.push(item);
+      uploadingQueue = true;
+      render();
+      uploadOneVideo(item).then(async (ok) => {
+        if (ok) { revokeItem(item); videoQueue = videoQueue.filter((v) => v !== item); await refreshQuiet(); say(`Replaced video with "${item.fileName}".`); }
+      }).finally(() => { uploadingQueue = false; render(); });
+      return;
+    }
+
     const activeQueued = videoQueue.filter((item) => item.state !== "done").length;
     const remaining = maxVideos - (info.videoList || []).length - activeQueued;
     if (remaining <= 0) return say(`You can add up to ${maxVideos} videos for this invitation.`);
@@ -567,15 +585,15 @@ export function createStudio(root, api, onChange) {
       const contentType = resolveVideoMime(file);
       const localId = `vid-${seqId++}`;
       if (!contentType) {
-        videoQueue.push({ localId, file, fileName: file.name || "video", contentType: "", size: file.size || 0, url: null, duration: null, state: "error", progress: 0, error: "Unsupported video format. Use MP4, WebM, MOV, or OGG." });
+        videoQueue.push({ localId, file, fileName: file.name || "video", contentType: "", size: file.size || 0, url: null, duration: null, state: "error", progress: 0, error: "Unsupported video format. Use MP4, WebM, MOV, or OGG.", replaceId: null });
         continue;
       }
       if (file.size > maxBytes) {
-        videoQueue.push({ localId, file, fileName: file.name || "video", contentType, size: file.size, url: null, duration: null, state: "error", progress: 0, error: `Video exceeds ${Math.round(maxBytes / (1024 * 1024))} MB.` });
+        videoQueue.push({ localId, file, fileName: file.name || "video", contentType, size: file.size, url: null, duration: null, state: "error", progress: 0, error: `Video exceeds ${Math.round(maxBytes / (1024 * 1024))} MB.`, replaceId: null });
         continue;
       }
       const url = URL.createObjectURL(file);
-      const item = { localId, clientUploadId: newUploadId(), file, fileName: file.name || `video-${Date.now()}.mp4`, contentType, size: file.size, url, duration: null, state: "ready", progress: 0, statusText: "", error: "" };
+      const item = { localId, clientUploadId: newUploadId(), file, fileName: file.name || `video-${Date.now()}.mp4`, contentType, size: file.size, url, duration: null, state: "ready", progress: 0, statusText: "", error: "", replaceId: null };
       videoQueue.push(item);
       render();
       probeDurationWithElement("video", url).then((dur) => {
@@ -727,7 +745,7 @@ export function createStudio(root, api, onChange) {
       await uploadWithCloudinary(
         "video",
         item.file,
-        { fileName: item.fileName, contentType: item.contentType, clientUploadId: item.clientUploadId, duration: item.duration },
+        { fileName: item.fileName, contentType: item.contentType, replaceId: item.replaceId || null, clientUploadId: item.clientUploadId, duration: item.duration },
         (st, pct, text) => {
           if (mine !== generation) return;
           item.state = st; item.progress = pct; item.statusText = text || "";
@@ -983,15 +1001,15 @@ export function createStudio(root, api, onChange) {
     const pendingVideos = videoQueue.filter((v) => v.state !== "done");
 
     const welcomeSection = renderSingleAudioSection({
-      num: 1, title: "Welcome Audio", kind: "welcomeAudio", item: info.welcomeAudio, removeAction: "removeWelcomeAudio",
+      num: 1, title: "Welcome Introduction Voice (English)", kind: "welcomeAudio", item: info.welcomeAudio, removeAction: "removeWelcomeAudio",
       maxLabel: "max 20 MB, up to 10 min",
-      sub: "Plays first in Stage 1 when she opens her link. If you don’t upload one here, the built-in voice plays the Hausa welcome message."
+      sub: "By default, Stage 1 plays the approved English welcome message using the Gemini voice you picked in Voices. You can optionally upload a custom welcome audio file here."
     });
 
     const ringtoneSection = renderSingleAudioSection({
       num: 2, title: "Incoming Call Ringtone", kind: "ringtone", item: info.ringtone, removeAction: "removeRingtone",
       maxLabel: "MP3, WAV, M4A — max 10 MB, up to 90 sec",
-      sub: "Separate ringtone saved for this invitation. It loops during the simulated incoming call until she answers or declines — never mixed with welcome audio, personal voice message, or music."
+      sub: "Separate uploaded ringtone saved for this invitation. It loops during the simulated incoming call until she answers or declines — never mixed with welcome audio, personal voice message, or music."
     });
 
     const voiceSection = renderSingleAudioSection({
@@ -999,6 +1017,96 @@ export function createStudio(root, api, onChange) {
       maxLabel: "max 20 MB, up to 10 min", recordBtn: true,
       sub: "Your actual recorded voice played in Stage 4 right after the AI conversation — never replaced by AI voice."
     });
+
+    if (info.voiceMessage?.url) {
+      const tr = info.voiceMessage.transcript || null;
+      const draftSegs = Array.isArray(tr?.segments)
+        ? tr.segments.map((s) => ({ start: Number(s.start) || 0, end: Number(s.end) || 1, text: String(s.text || "") }))
+        : [];
+      const trPanel = el("div", { className: "transcript-panel" });
+      const trBadge = el("span", {
+        className: `media-badge ${tr?.reviewed ? "is-done" : (draftSegs.length ? "is-uploading" : "")}`,
+        textContent: tr?.reviewed ? "Reviewed subtitles" : (draftSegs.length ? "Draft — review & save" : "No subtitles yet")
+      });
+      const trRowsBox = el("div", { className: "transcript-rows" });
+      const rebuildRows = () => {
+        trRowsBox.textContent = "";
+        draftSegs.forEach((seg, idx) => {
+          const row = el("div", { className: "transcript-row" },
+            el("div", { className: "transcript-times" },
+              el("label", { textContent: "Start (s)" }, el("input", {
+                type: "number", step: "0.1", min: "0", value: String(seg.start),
+                oninput: (e) => { seg.start = Number(e.target.value) || 0; }
+              })),
+              el("label", { textContent: "End (s)" }, el("input", {
+                type: "number", step: "0.1", min: "0.1", value: String(seg.end),
+                oninput: (e) => { seg.end = Number(e.target.value) || 0; }
+              })),
+              btn("Remove", () => { draftSegs.splice(idx, 1); rebuildRows(); }, "transcript-del")
+            ),
+            el("textarea", {
+              rows: 2, maxLength: 400, value: seg.text, placeholder: "Spoken phrase shown at this timestamp…",
+              oninput: (e) => { seg.text = e.target.value; }
+            })
+          );
+          trRowsBox.append(row);
+        });
+      };
+      rebuildRows();
+
+      const autoBtn = btn("Auto-transcribe with timestamps", async () => {
+        if (uploadingQueue) return;
+        uploadingQueue = true;
+        autoBtn.disabled = true;
+        say("Transcribing your voice message with timestamps…");
+        try {
+          const res = await api("transcript", { action: "transcribe", experienceId: id });
+          await refreshQuiet();
+          say(`Generated ${res.transcript?.segments?.length || 0} timestamped subtitle lines. Review them below and tap Save subtitles.`);
+        } catch (err) {
+          say(`Transcription failed. ${err.message}`);
+        } finally {
+          uploadingQueue = false;
+          autoBtn.disabled = false;
+          render();
+        }
+      }, "quiet", uploadingQueue);
+
+      const addLineBtn = btn("+ Add line", () => {
+        const lastEnd = draftSegs.length ? draftSegs[draftSegs.length - 1].end : 0;
+        draftSegs.push({ start: Math.round(lastEnd * 10) / 10, end: Math.round((lastEnd + 3) * 10) / 10, text: "" });
+        rebuildRows();
+      }, "quiet", uploadingQueue);
+
+      const saveSubBtn = btn("Save subtitles", async () => {
+        if (uploadingQueue) return;
+        uploadingQueue = true;
+        saveSubBtn.disabled = true;
+        try {
+          const clean = draftSegs.filter((s) => s.text.trim());
+          await api("transcript", { action: "save", experienceId: id, segments: clean });
+          await refreshQuiet();
+          say(clean.length ? `Saved ${clean.length} reviewed subtitle lines.` : "Subtitles cleared.");
+        } catch (err) {
+          say(`Subtitles not saved. ${err.message}`);
+        } finally {
+          uploadingQueue = false;
+          saveSubBtn.disabled = false;
+          render();
+        }
+      }, "gold", uploadingQueue);
+
+      trPanel.append(
+        el("div", { className: "transcript-head" },
+          el("strong", { textContent: "Synchronized Subtitles" }),
+          trBadge
+        ),
+        el("p", { className: "media-meta", textContent: "Generate timestamped subtitle lines from your uploaded recording, edit any wording or timing, then save so she sees them in sync as you speak." }),
+        el("div", { className: "row" }, autoBtn, addLineBtn, saveSubBtn),
+        trRowsBox
+      );
+      voiceSection.append(trPanel);
+    }
 
     // ─── 4. MUSIC TRACKS ───
     const musicSection = el("section", { className: "media-section" });
@@ -1175,12 +1283,12 @@ export function createStudio(root, api, onChange) {
       picturesSection.append(savedGrid);
     }
 
-    // ─── 6. VIDEOS (OPTIONAL) ───
+    // ─── 6. FINAL PERSONAL VIDEO (DEDICATED FINAL STAGE) ───
     const videoSection = el("section", { className: "media-section" });
     videoSection.append(
       el("div", { className: "media-section-head" },
-        el("h2", { textContent: `6. Videos (optional) (${savedVideos.length} of ${maxVideos})` }),
-        el("p", { className: "media-sub", textContent: `Optional MP4, WebM, MOV, or OGG videos (max ${maxVideoMb} MB each, up to 5 min).` })
+        el("h2", { textContent: `6. Final Personal Video (${savedVideos.length} of ${maxVideos})` }),
+        el("p", { className: "media-sub", textContent: `Plays immediately AFTER both Music and Photographs finish — never underneath or alongside photos. MP4, WebM, MOV, or OGG (max ${maxVideoMb} MB each, up to 5 min).` })
       )
     );
     if (savedVideos.length + pendingVideos.length < maxVideos) {
@@ -1235,7 +1343,8 @@ export function createStudio(root, api, onChange) {
                 finally { uploadingQueue = false; render(); }
               }
             }, "", uploadingQueue)
-          )
+          ),
+          picker("Replace video", "video/mp4,video/webm,video/quicktime,video/ogg,.mp4,.m4v,.webm,.mov,.ogv", false, (f) => queueVideoFiles(f.slice(0, 1), video.id), uploadingQueue)
         ));
       });
       videoSection.append(savedVList);

@@ -6,6 +6,13 @@ let last = null;
 
 export const known = {
   stage: "connection",
+  conversationStage: "MESSENGER_INTRODUCTION",
+  memoryProgress: {
+    memory_1: { introduced: false, discussed: false, responseSubmitted: false, declined: false },
+    memory_2: { introduced: false, discussed: false, responseSubmitted: false, declined: false },
+    memory_3: { introduced: false, discussed: false, responseSubmitted: false, declined: false },
+    open_memories: { introduced: false, discussed: false, responseSubmitted: false, declined: false }
+  },
   experienceStage: "welcome",
   completedStages: [],
   mediaFlags: {},
@@ -75,6 +82,36 @@ export async function uploadRecipientRecording(audioData, duration, mimeType) {
   return payload;
 }
 
+export async function submitMemoryResponse({ memoryId, text = "", audioData = "", duration = 0, mimeType = "" }) {
+  const response = await post("memory-responses", {
+    action: "submit",
+    invitation: getInvitation(),
+    memoryId,
+    text,
+    ...(audioData ? { audioData, duration, mimeType } : {})
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(payload.error || "Could not submit your response."), { status: response.status });
+  if (known.memoryProgress?.[memoryId]) {
+    known.memoryProgress[memoryId] = { ...known.memoryProgress[memoryId], introduced: true, discussed: true, responseSubmitted: true, declined: false };
+  }
+  return payload;
+}
+
+export async function declineMemoryResponse(memoryId) {
+  const response = await post("memory-responses", {
+    action: "decline",
+    invitation: getInvitation(),
+    memoryId
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) return { ok: false };
+  if (known.memoryProgress?.[memoryId] && !known.memoryProgress[memoryId].responseSubmitted) {
+    known.memoryProgress[memoryId].declined = true;
+  }
+  return payload;
+}
+
 export async function getWelcomeAudio(signal, part = "welcome") {
   const response = await post("welcome-audio", { invitation: getInvitation(), part }, { signal });
   const payload = await response.json().catch(() => ({}));
@@ -91,6 +128,8 @@ export async function checkInvitation() {
     if (!response.ok) return response.status === 403 ? "invalid" : "unreachable";
     const data = await response.json().catch(() => ({}));
     known.stage = data.stage || "connection";
+    if (data.conversationStage) known.conversationStage = data.conversationStage;
+    if (data.memoryProgress) known.memoryProgress = data.memoryProgress;
     known.experienceStage = data.experienceStage || (known.stage === "ready" ? "voice_message" : "welcome");
     known.completedStages = Array.isArray(data.completedStages) ? data.completedStages : [];
     known.mediaFlags = data.mediaFlags || {};
@@ -112,6 +151,8 @@ export async function getEphemeralToken(signal) {
   if (!response.ok) throw Object.assign(new Error(payload.error || "Token request failed"), { status: response.status });
   if (!payload.token) throw new Error("The token endpoint returned no token.");
   known.stage = payload.stage || known.stage;
+  if (payload.conversationStage) known.conversationStage = payload.conversationStage;
+  if (payload.memoryProgress) known.memoryProgress = payload.memoryProgress;
   if (payload.model) known.model = payload.model;
   if (payload.voiceName) known.voiceName = payload.voiceName;
   return payload.token;
