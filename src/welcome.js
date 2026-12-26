@@ -139,7 +139,6 @@ function revealAll(el, spans) {
 export function createWelcomePlayer({
   wordsEl,
   statusEl,
-  listenBtn,
   replayBtn,
   progressEl,
   timeEl,
@@ -147,6 +146,8 @@ export function createWelcomePlayer({
   announcementEl,
   continueBtn,
   fetchAudio,
+  readCache = async () => null,
+  writeCache = async () => {},
   onState = () => {},
   onComplete = () => {},
   onFallback = () => {}
@@ -184,12 +185,26 @@ export function createWelcomePlayer({
   let blockedPart = null;
 
   const setStatus = (text) => { if (statusEl) statusEl.textContent = text; };
-  const setBlockedUi = (show, hint = "Tap once to turn on sound and hear your welcome.") => {
-    if (listenBtn) listenBtn.hidden = !show;
+  let gestureListenerAttached = false;
+  const detachGestureUnlock = () => {
+    if (!gestureListenerAttached) return;
+    gestureListenerAttached = false;
+    document.removeEventListener("pointerdown", onUnlockGesture, true);
+    document.removeEventListener("keydown", onUnlockGesture, true);
+  };
+  const attachGestureUnlock = () => {
+    if (gestureListenerAttached || phase === "stopped") return;
+    gestureListenerAttached = true;
+    document.addEventListener("pointerdown", onUnlockGesture, true);
+    document.addEventListener("keydown", onUnlockGesture, true);
+  };
+  const setBlockedUi = (show, hint = "Tap anywhere to turn on sound.") => {
     if (autoplayHintEl) {
       autoplayHintEl.hidden = !show;
       if (hint) autoplayHintEl.textContent = hint;
     }
+    if (show) attachGestureUnlock();
+    else detachGestureUnlock();
   };
   const setReplayUi = (show) => {
     if (replayBtn) replayBtn.hidden = !show;
@@ -311,7 +326,14 @@ export function createWelcomePlayer({
     if (announcementPromise || phase === "stopped") return announcementPromise;
     announcementAbort = new AbortController();
     announcementPromise = Promise.resolve()
-      .then(() => fetchAudio(announcementAbort.signal, "announcement"))
+      .then(() => readCache("announcement"))
+      .then((cached) => {
+        if (cached?.audio) return cached;
+        return fetchAudio(announcementAbort.signal, "announcement").then((payload) => {
+          if (payload?.audio) writeCache("announcement", payload);
+          return payload;
+        });
+      })
       .then((payload) => {
         if (phase === "stopped") return null;
         if (payload?.audio) {
@@ -324,11 +346,19 @@ export function createWelcomePlayer({
     return announcementPromise;
   };
 
-  const prefetch = () => {
-    if (welcomePromise || phase === "stopped") return welcomePromise;
+  const prefetch = (forceNetwork = false) => {
+    if (welcomePromise && !forceNetwork) return welcomePromise;
+    if (phase === "stopped") return Promise.resolve(null);
     welcomeAbort = new AbortController();
     welcomePromise = Promise.resolve()
-      .then(() => fetchAudio(welcomeAbort.signal, "welcome"))
+      .then(() => (forceNetwork ? null : readCache("welcome")))
+      .then((cached) => {
+        if (cached?.audio) return { ...cached, __fromCache: true };
+        return fetchAudio(welcomeAbort.signal, "welcome").then((payload) => {
+          if (payload?.audio) writeCache("welcome", payload);
+          return payload;
+        });
+      })
       .then((payload) => {
         if (phase === "stopped") return null;
         if (payload?.url) {
@@ -417,8 +447,8 @@ export function createWelcomePlayer({
           setBlockedUi(
             true,
             part === "welcome"
-              ? "Tap once to listen to your welcome message."
-              : "Tap once to hear the next step."
+              ? "Tap anywhere to turn on sound."
+              : "Tap anywhere to continue."
           );
           onState("blocked");
         } else {
@@ -430,8 +460,17 @@ export function createWelcomePlayer({
 
   const playAnnouncement = async (id) => {
     if (id !== runId || phase === "stopped" || completed) return;
-    setStatus("Preparing next step…");
-    const payload = await (announcementPromise || startAnnouncementPrefetch());
+    // Do not block incoming call if announcement isn't already prepared quickly (2.5s cap).
+    let payload = announcementData;
+    if (!payload?.audio || !announcementUrl) {
+      let timer;
+      const race = await Promise.race([
+        announcementPromise || startAnnouncementPrefetch(),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2500); })
+      ]);
+      clearTimeout(timer);
+      payload = race || announcementData;
+    }
     if (id !== runId || phase === "stopped" || completed) return;
     if (!payload?.audio || !announcementUrl) {
       finishSequence();
@@ -498,7 +537,7 @@ export function createWelcomePlayer({
     if (progressEl) progressEl.value = 0;
     if (timeEl) timeEl.textContent = "0:00";
     if (wordsEl) wordsEl.dataset.sync = "pending";
-    setStatus("One moment…");
+    setStatus("");
     onState("loading");
 
     if (forceReload) {
@@ -510,7 +549,7 @@ export function createWelcomePlayer({
       welcomeData = null;
     }
 
-    const payload = await (welcomePromise || prefetch());
+    const payload = await (welcomePromise || prefetch(forceReload));
     if (id !== runId || phase === "stopped" || completed) return;
     if (!payload || payload.__error || !welcomeUrl) {
       showError();
@@ -534,9 +573,8 @@ export function createWelcomePlayer({
     playWelcomeFromPayload(id, welcomeData);
   };
 
-  const onListenClick = () => {
-    if (!audio || phase === "stopped" || completed) return;
-    if (phase !== "blocked") return;
+  function onUnlockGesture() {
+    if (!audio || phase !== "blocked" || completed) return;
     setBlockedUi(false);
     const part = blockedPart || activePart || "welcome";
     const p = audio.play();
@@ -544,7 +582,7 @@ export function createWelcomePlayer({
       p.catch((err) => {
         if (phase === "stopped") return;
         if (err?.name === "NotAllowedError") {
-          setBlockedUi(true, "Tap once more to turn on sound.");
+          setBlockedUi(true, "Tap anywhere to turn on sound.");
         } else if (part === "announcement") {
           finishSequence();
         } else {
@@ -552,14 +590,13 @@ export function createWelcomePlayer({
         }
       });
     }
-  };
+  }
 
   const onContinueClick = () => {
     if (phase === "stopped") return;
     start(true);
   };
 
-  listenBtn?.addEventListener("click", onListenClick);
   replayBtn?.addEventListener("click", replay);
   continueBtn?.addEventListener("click", onContinueClick);
 
@@ -601,7 +638,7 @@ export function createWelcomePlayer({
       try { URL.revokeObjectURL(announcementUrl); } catch {}
       announcementUrl = null;
     }
-    listenBtn?.removeEventListener("click", onListenClick);
+    detachGestureUnlock();
     replayBtn?.removeEventListener("click", replay);
     continueBtn?.removeEventListener("click", onContinueClick);
   };

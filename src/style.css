@@ -76,6 +76,7 @@ body[data-screen=call] [data-for=call],
 body[data-screen=voice_message] [data-for=voice_message],
 body[data-screen=music] [data-for=music],
 body[data-screen=gallery] [data-for=gallery],
+body[data-screen=video] [data-for=video],
 body[data-screen=end] [data-for=end] {
   display: flex;
 }
@@ -88,6 +89,15 @@ body[data-screen=end] [data-for=end] {
 
 .gallery-screen {
   max-width: 600px;
+}
+
+.video-screen {
+  max-width: 640px;
+}
+
+.video-screen > * {
+  position: relative;
+  z-index: 2;
 }
 
 body[data-screen=gallery] {
@@ -157,7 +167,8 @@ body[data-screen=gallery] .particles {
 #voiceMessagePlayer,
 #musicPlayer,
 #photoGallery,
-#miniMusicSlot {
+#miniMusicSlot,
+#videoStage {
   width: 100%;
 }
 
@@ -267,19 +278,16 @@ h1 {
   text-shadow: 0 0 10px rgba(214, 180, 106, 0.45);
 }
 
-.listen-cta {
-  width: 100%;
-  max-width: 300px;
-  min-height: 52px;
-  font-size: 1rem;
-  box-shadow: 0 6px 24px rgba(214, 180, 106, 0.4);
-}
-
 .welcome-autoplay-hint {
-  font-size: 0.88rem;
-  color: rgba(243, 233, 230, 0.82);
-  max-width: 22em;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: rgba(245, 224, 168, 0.94);
+  max-width: 24em;
   line-height: 1.45;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(214, 180, 106, 0.35);
+  background: rgba(43, 13, 31, 0.55);
 }
 
 .small {

@@ -8,6 +8,8 @@ import {
   getInvitation,
   checkInvitation,
   getEphemeralToken,
+  prefetchEphemeralToken,
+  clearPrefetchedToken,
   getWelcomeAudio,
   getRingtone,
   completeStage,
@@ -16,6 +18,7 @@ import {
   getMessage,
   known
 } from "./access.js";
+import { readCachedWelcome, writeCachedWelcome, deleteCachedWelcome } from "./welcome-cache.js";
 import { createRecipientRecorder } from "./recipient-recorder.js";
 import { createRingtone } from "./ringtone.js";
 
@@ -546,20 +549,11 @@ async function startCall() {
     if (!window.isSecureContext) throw new Error("This page is not a secure HTTPS context.");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("This browser does not provide microphone access.");
     if (!getInvitation()) throw new Error("Please open your private invitation link to begin.");
-    const micStream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-    });
-    if (!isCurrent()) return micStream.getTracks().forEach((t) => t.stop());
-    stream = micStream;
-    const [track] = micStream.getAudioTracks?.() || [];
-    if (track) {
-      track.onended = () => connectionLost("Microphone stopped", "Your microphone disconnected. Tap Reconnect to continue.");
-      track.onmute = () => { if (isCurrent() && !activeSources.size) setState("muted", "Your microphone is muted for a moment."); };
-      track.onunmute = () => { if (isCurrent()) syncListeningState(); };
-    }
+
+    const answerStartedAt = performance.now();
+    // Create and resume AudioContext synchronously inside the Answer tap gesture (Android Chrome requirement).
     audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    await audioContext.resume();
-    if (!isCurrent()) return;
+    const audioResumePromise = audioContext.resume().catch(() => {});
     outputTap = orb.attach(audioContext);
 
     const aborted = new Promise((_, reject) => {
@@ -567,6 +561,14 @@ async function startCall() {
       connectTimer = setTimeout(() => reject(new Error("The voice connection took too long.")), CONNECT_TIMEOUT_MS);
     });
     tokenRequest = new AbortController();
+
+    // Start microphone permission/acquisition AND token/Live connection in parallel (never activates before Answer).
+    const micPromise = navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    }).then((s) => {
+      if (!isCurrent()) { s.getTracks().forEach((t) => t.stop()); return null; }
+      return s;
+    });
 
     const open = async () => {
       const ephemeralToken = await getEphemeralToken(tokenRequest.signal);
@@ -581,7 +583,7 @@ async function startCall() {
           outputAudioTranscription: {}
         },
         callbacks: {
-          onopen: () => { if (isCurrent()) log("Gemini Live WebSocket opened."); },
+          onopen: () => { if (isCurrent()) log(`Gemini Live WebSocket opened (${Math.round(performance.now() - answerStartedAt)}ms).`); },
           onmessage: (message) => {
             if (!isCurrent()) return;
             if (message.setupComplete) { setupDone = true; if (session) greet(); }
@@ -635,14 +637,34 @@ async function startCall() {
           onclose: (event) => connectionLost(`Gemini Live connection closed (${event?.code ?? "no code"}).`)
         }
       });
-      if (!isCurrent()) { opened.close(); return null; }
+      if (!isCurrent()) { try { opened.close(); } catch {} return null; }
       return opened;
     };
 
-    const newSession = await Promise.race([open(), aborted]);
-    if (!isCurrent() || !newSession) return;
+    const liveWithTimeout = Promise.race([open(), aborted])
+      .finally(() => clearTimeout(connectTimer))
+      .then((opened) => {
+        if (!isCurrent() && opened) { try { opened.close(); } catch {} return null; }
+        return opened;
+      });
+
+    const [micStream, newSession] = await Promise.all([micPromise, liveWithTimeout, audioResumePromise]);
+    if (!isCurrent() || !micStream || !newSession) {
+      if (micStream) micStream.getTracks().forEach((t) => t.stop());
+      if (newSession) { try { newSession.close(); } catch {} }
+      return;
+    }
+
+    stream = micStream;
+    const [track] = micStream.getAudioTracks?.() || [];
+    if (track) {
+      track.onended = () => connectionLost("Microphone stopped", "Your microphone disconnected. Tap Reconnect to continue.");
+      track.onmute = () => { if (isCurrent() && !activeSources.size) setState("muted", "Your microphone is muted for a moment."); };
+      track.onunmute = () => { if (isCurrent()) syncListeningState(); };
+    }
     session = newSession;
     connected = true;
+    log(`Voice call ready in ${Math.round(performance.now() - answerStartedAt)}ms.`);
     startHeartbeat((status) => {
       if (status !== 403) return connectionLost("Session lock lost");
       cleanup(); stopAllAudio(); clearCaptions(); galleryView?.destroy(); showScreen("invalid");
@@ -661,7 +683,7 @@ async function startCall() {
     startSilenceWatch();
     orb.start(watchTurn);
     if (setupDone) greet();
-    else setTimeout(greet, 1500);
+    else setTimeout(greet, 600);
   } catch (error) {
     if (!isCurrent()) return;
     cleanup();
@@ -736,7 +758,7 @@ function interrupt(note) {
   cleanup();
   if (active) setState("error", note);
 }
-window.addEventListener("beforeunload", () => { stopAllAudio({ destroyWelcome: true }); cleanup(); });
+window.addEventListener("beforeunload", () => { stopAllAudio({ destroyWelcome: true }); clearPrefetchedToken({ release: true }); cleanup(); });
 window.addEventListener("pagehide", () => { stopAllAudio(); interrupt("The call paused. Tap Reconnect to continue."); });
 window.addEventListener("offline", () => interrupt("You’re offline. Reconnect when your internet is back."));
 
@@ -763,6 +785,9 @@ function showIncomingCall() {
   try { musicExp.pause(); } catch {}
   $("unblockRingtoneBtn").hidden = true;
   $("incomingCallScreen").hidden = false;
+  // Pre-warm the single-use Gemini Live token while the phone rings (never touches the microphone).
+  prefetchEphemeralToken();
+  log(`Incoming call displayed at ${Math.round(performance.now())}ms.`);
 
   if (cachedRingtoneUrl) {
     ringtone.start(cachedRingtoneUrl);
@@ -778,7 +803,7 @@ function showIncomingCall() {
     if (callState === "INCOMING_CALL" && !ringtone.isPlaying()) {
       ringtone.start(cachedRingtoneUrl || "");
     }
-  }, 1200);
+  }, 400);
   ringtonePromise.then(() => {
     clearRingtoneGrace();
     if (callState === "INCOMING_CALL") {
@@ -813,6 +838,7 @@ $("answerCallBtn").addEventListener("click", async () => {
 $("declineCallBtn").addEventListener("click", () => {
   if (callState !== "INCOMING_CALL") return;
   callState = "DECLINED";
+  clearPrefetchedToken({ release: true });
   stopIncomingCall();
   showScreen("declined");
 });
@@ -828,7 +854,6 @@ $("replayFromDeclinedBtn").addEventListener("click", () => {
 const welcomePlayer = createWelcomePlayer({
   wordsEl: $("welcomeWords"),
   statusEl: $("welcomeStatus"),
-  listenBtn: $("listenBtn"),
   replayBtn: $("replayWelcomeBtn"),
   progressEl: $("welcomeProgress"),
   timeEl: $("welcomeTime"),
@@ -836,15 +861,24 @@ const welcomePlayer = createWelcomePlayer({
   announcementEl: $("announcementCaption"),
   continueBtn: $("continueAfterErrorBtn"),
   fetchAudio: (signal, part) => getWelcomeAudio(signal, part),
+  readCache: (part) => readCachedWelcome(getInvitation(), part, known.welcomeVoice || ""),
+  writeCache: (part, payload) => writeCachedWelcome(getInvitation(), part, payload),
   onState: (state) => {
-    if (state === "playing") callState = "WELCOME_PLAYING";
-    else if (state === "welcome_finished") callState = "WELCOME_FINISHED";
-    else if (state === "announcing") callState = "ANNOUNCEMENT_PLAYING";
+    if (state === "playing") {
+      callState = "WELCOME_PLAYING";
+      log(`Welcome audio playing at ${Math.round(performance.now())}ms.`);
+    } else if (state === "welcome_finished") {
+      callState = "WELCOME_FINISHED";
+      prefetchEphemeralToken();
+    } else if (state === "announcing") {
+      callState = "ANNOUNCEMENT_PLAYING";
+      prefetchEphemeralToken();
+    }
   },
   onComplete: () => {
     callState = "ANNOUNCEMENT_FINISHED";
     completeStage("welcome").catch(() => {});
-    setTimeout(() => showIncomingCall(), 450);
+    showIncomingCall();
   }
 });
 
@@ -887,8 +921,11 @@ if (preview) {
   if (preview === "call") setState("listening");
   document.body.insertAdjacentHTML("afterbegin", '<p class="preview-flag">Preview — not live</p>');
 } else {
-  if (getInvitation()) {
-    welcomePlayer.prefetch();
+  const invite = getInvitation();
+  if (invite) {
+    // Launch welcome immediately in parallel with invitation check and ringtone lookup (no blocking loading screen).
+    showScreen("welcome");
+    welcomePlayer.start();
     ringtonePromise = getRingtone()
       .then((r) => {
         cachedRingtoneUrl = r?.hasRingtone && r.url ? r.url : "";
@@ -929,7 +966,15 @@ if (preview) {
       return;
     }
 
-    showScreen("welcome");
-    welcomePlayer.start();
+    // If the creator switched welcomeVoice since this device cached the audio, invalidate & refresh cleanly.
+    if (invite && known.welcomeVoice) {
+      readCachedWelcome(invite, "welcome").then((cached) => {
+        if (cached?.voiceId && cached.voiceId !== known.welcomeVoice && document.body.dataset.screen === "welcome") {
+          deleteCachedWelcome(invite, "welcome");
+          deleteCachedWelcome(invite, "announcement");
+          welcomePlayer.start(true);
+        }
+      });
+    }
   });
 }

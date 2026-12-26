@@ -140,21 +140,116 @@ export async function checkInvitation() {
   } catch { return "unreachable"; }
 }
 
-export async function getEphemeralToken(signal) {
-  endLease();
-  const sessionId = crypto.randomUUID();
-  let previousSessionId;
-  try { previousSessionId = sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, sessionId); } catch {}
-  lease = { sessionId, invitation: getInvitation(), previousSessionId, timer: null };
-  const response = await post("live-token", { invitation: lease.invitation, sessionId, previousSessionId }, { signal });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(payload.error || "Token request failed"), { status: response.status });
-  if (!payload.token) throw new Error("The token endpoint returned no token.");
+const TOKEN_PREFETCH_MAX_AGE_MS = 45000; // live-token newSessionExpireTime is 60s; leave 15s safety buffer
+let prefetched = null;
+
+export function clearPrefetchedToken({ release = false } = {}) {
+  const entry = prefetched;
+  prefetched = null;
+  if (release && entry?.sessionId && entry?.invitation && lease?.sessionId !== entry.sessionId) {
+    post("session", { action: "release", invitation: entry.invitation, sessionId: entry.sessionId }, { keepalive: true }).catch(() => {});
+  }
+}
+
+function applyTokenPayload(payload) {
   known.stage = payload.stage || known.stage;
   if (payload.conversationStage) known.conversationStage = payload.conversationStage;
   if (payload.memoryProgress) known.memoryProgress = payload.memoryProgress;
   if (payload.model) known.model = payload.model;
   if (payload.voiceName) known.voiceName = payload.voiceName;
+}
+
+// Pre-fetches a single-use Gemini Live ephemeral token in the background (never accesses microphone).
+export function prefetchEphemeralToken() {
+  const invitation = getInvitation();
+  if (!invitation) return null;
+  const now = Date.now();
+  if (
+    prefetched &&
+    prefetched.invitation === invitation &&
+    now - prefetched.fetchedAt < TOKEN_PREFETCH_MAX_AGE_MS &&
+    !prefetched.failed
+  ) {
+    return prefetched.promise;
+  }
+  clearPrefetchedToken({ release: true });
+  const sessionId = crypto.randomUUID();
+  let previousSessionId;
+  try {
+    previousSessionId = lease?.sessionId || sessionStorage.getItem(KEY) || undefined;
+    sessionStorage.setItem(KEY, sessionId);
+  } catch {}
+  const entry = {
+    sessionId,
+    invitation,
+    previousSessionId,
+    fetchedAt: now,
+    payload: null,
+    failed: false,
+    promise: null
+  };
+  entry.promise = post("live-token", { invitation, sessionId, previousSessionId })
+    .then(async (response) => {
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.token) {
+        throw Object.assign(new Error(payload.error || "Token request failed"), { status: response.status });
+      }
+      entry.payload = payload;
+      return payload;
+    })
+    .catch((err) => {
+      entry.failed = true;
+      if (prefetched === entry) prefetched = null;
+      throw err;
+    });
+  // Prevent unhandled rejection warnings while warming in the background.
+  entry.promise.catch(() => {});
+  prefetched = entry;
+  return entry.promise;
+}
+
+export async function getEphemeralToken(signal) {
+  const invitation = getInvitation();
+  const entry = prefetched;
+  if (
+    entry &&
+    entry.invitation === invitation &&
+    !entry.failed &&
+    Date.now() - entry.fetchedAt < TOKEN_PREFETCH_MAX_AGE_MS
+  ) {
+    prefetched = null;
+    try {
+      const payload = entry.payload || await entry.promise;
+      if (signal?.aborted) {
+        if (lease?.sessionId !== entry.sessionId) {
+          post("session", { action: "release", invitation: entry.invitation, sessionId: entry.sessionId }, { keepalive: true }).catch(() => {});
+        }
+        throw new DOMException("Aborted", "AbortError");
+      }
+      if (payload?.token && Date.now() - entry.fetchedAt < TOKEN_PREFETCH_MAX_AGE_MS) {
+        if (lease && lease.sessionId !== entry.sessionId) endLease();
+        lease = { sessionId: entry.sessionId, invitation: entry.invitation, previousSessionId: entry.previousSessionId, timer: null };
+        applyTokenPayload(payload);
+        return payload.token;
+      }
+    } catch (err) {
+      if (err?.name === "AbortError" || signal?.aborted) throw err;
+      // Prefetch failed or went stale — fall through to a fresh token request.
+    }
+  } else if (entry) {
+    clearPrefetchedToken({ release: true });
+  }
+
+  endLease();
+  const sessionId = crypto.randomUUID();
+  let previousSessionId;
+  try { previousSessionId = sessionStorage.getItem(KEY) || undefined; sessionStorage.setItem(KEY, sessionId); } catch {}
+  lease = { sessionId, invitation, previousSessionId, timer: null };
+  const response = await post("live-token", { invitation: lease.invitation, sessionId, previousSessionId }, { signal });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw Object.assign(new Error(payload.error || "Token request failed"), { status: response.status });
+  if (!payload.token) throw new Error("The token endpoint returned no token.");
+  applyTokenPayload(payload);
   return payload.token;
 }
 

@@ -1295,7 +1295,7 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
   root.innerHTML = `
     <div class="video-stage">
       <div class="video-card">
-        <video class="video-stage-el" data-vid playsinline preload="auto" controls></video>
+        <video class="video-stage-el" data-vid playsinline webkit-playsinline preload="auto" controls></video>
         <div class="video-autoplay-overlay" data-overlay hidden>
           <p class="video-autoplay-title">Your final video is ready</p>
           <p class="video-autoplay-sub">Tap below to play with sound.</p>
@@ -1316,6 +1316,7 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
           <button type="button" class="quiet" data-prev hidden>← Previous</button>
           <button type="button" class="gold" data-toggle>Play</button>
           <button type="button" class="quiet" data-replay hidden>Replay</button>
+          <button type="button" class="quiet" data-fullscreen>Fullscreen</button>
           <button type="button" class="quiet" data-next hidden>Next →</button>
         </div>
       </div>
@@ -1334,14 +1335,46 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
   const prevBtn = q("[data-prev]");
   const toggleBtn = q("[data-toggle]");
   const replayBtn = q("[data-replay]");
+  const fullscreenBtn = q("[data-fullscreen]");
   const nextBtn = q("[data-next]");
+
+  videoEl.setAttribute("playsinline", "");
+  videoEl.setAttribute("webkit-playsinline", "");
+  videoEl.controls = true;
+  videoEl.muted = false;
 
   let idx = 0;
   let alive = true;
   let failed = false;
   let allDone = false;
+  let frameCheckTimer = null;
 
   const say = (t) => { statusEl.textContent = t; };
+  const clearFrameCheck = () => {
+    if (frameCheckTimer) {
+      clearTimeout(frameCheckTimer);
+      frameCheckTimer = null;
+    }
+  };
+
+  const failVideo = (message) => {
+    if (!alive) return;
+    clearFrameCheck();
+    failed = true;
+    try { videoEl.pause(); } catch {}
+    overlayEl.hidden = true;
+    errBox.hidden = false;
+    errText.textContent = message;
+    say("");
+    syncMeta();
+  };
+
+  const verifyVisualFrames = () => {
+    if (!alive || failed) return;
+    if (videoEl.readyState >= 2 && (videoEl.videoWidth === 0 || videoEl.videoHeight === 0)) {
+      failVideo("This video’s picture could not be displayed on this browser (audio-only stream or unsupported codec such as HEVC). Re-upload as standard H.264 MP4 or tap Retry.");
+    }
+  };
 
   const syncMeta = () => {
     counterEl.textContent = validVideos.length > 1 ? `Video ${idx + 1} of ${validVideos.length}` : "Personal Video";
@@ -1364,26 +1397,27 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
   async function tryPlay() {
     if (!alive || failed) return;
     beforePlay();
+    videoEl.muted = false;
     try {
       await videoEl.play();
-      overlayEl.hidden = true;
-      say("");
+      if (!failed) {
+        overlayEl.hidden = true;
+        say("");
+      }
       syncMeta();
     } catch (err) {
       if (err?.name === "NotAllowedError") {
         overlayEl.hidden = false;
         say("Tap to start your video with sound.");
       } else {
-        failed = true;
-        overlayEl.hidden = true;
-        errBox.hidden = false;
-        say("");
+        failVideo("This video couldn’t play right now. Check your internet and tap Retry.");
       }
       syncMeta();
     }
   }
 
   function loadIndex(nextIdx, shouldPlay = true) {
+    clearFrameCheck();
     idx = Math.max(0, Math.min(validVideos.length - 1, nextIdx));
     failed = false;
     errBox.hidden = true;
@@ -1391,6 +1425,7 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
     replayBtn.hidden = true;
     const item = validVideos[idx];
     say("Loading video…");
+    videoEl.muted = false;
     videoEl.src = item.url;
     videoEl.load?.();
     syncMeta();
@@ -1399,25 +1434,31 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
   }
 
   videoEl.onloadedmetadata = syncMeta;
+  videoEl.onloadeddata = () => {
+    syncMeta();
+    verifyVisualFrames();
+  };
   videoEl.ontimeupdate = syncMeta;
   videoEl.onwaiting = () => { if (!failed) say("Buffering…"); };
   videoEl.onplaying = () => {
-    failed = false;
+    if (failed) { try { videoEl.pause(); } catch {} return; }
     errBox.hidden = true;
     overlayEl.hidden = true;
     say("");
     syncMeta();
+    clearFrameCheck();
+    frameCheckTimer = setTimeout(verifyVisualFrames, 650);
   };
-  videoEl.onpause = syncMeta;
+  videoEl.onpause = () => {
+    clearFrameCheck();
+    syncMeta();
+  };
   videoEl.onerror = () => {
     if (!alive || !videoEl.getAttribute("src")) return;
-    failed = true;
-    overlayEl.hidden = true;
-    errBox.hidden = false;
-    errText.textContent = "This video couldn’t load right now. Check your internet connection and tap Retry.";
-    say("");
+    failVideo("This video couldn’t load right now. Check your internet connection and tap Retry.");
   };
   videoEl.onended = () => {
+    clearFrameCheck();
     if (failed) return;
     syncMeta();
     if (idx < validVideos.length - 1) {
@@ -1435,7 +1476,9 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
   tapPlayBtn.onclick = () => tryPlay();
   retryBtn.onclick = () => loadIndex(idx, true);
   toggleBtn.onclick = () => {
-    if (videoEl.ended) {
+    if (failed) {
+      loadIndex(idx, true);
+    } else if (videoEl.ended) {
       videoEl.currentTime = 0;
       tryPlay();
     } else if (videoEl.paused) {
@@ -1448,16 +1491,22 @@ export function createVideoStage(root, { videos = [], autoPlay = true, onAllComp
     allDone = false;
     loadIndex(0, true);
   };
+  fullscreenBtn.onclick = () => {
+    if (videoEl.requestFullscreen) videoEl.requestFullscreen().catch(() => {});
+    else if (videoEl.webkitEnterFullscreen) { try { videoEl.webkitEnterFullscreen(); } catch {} }
+    else if (videoEl.webkitRequestFullscreen) { try { videoEl.webkitRequestFullscreen(); } catch {} }
+  };
   prevBtn.onclick = () => loadIndex(idx - 1, true);
   nextBtn.onclick = () => loadIndex(idx + 1, true);
 
   loadIndex(0, autoPlay);
 
   return {
-    pause() { videoEl.pause(); },
+    pause() { clearFrameCheck(); videoEl.pause(); },
     replay() { loadIndex(0, true); },
     destroy() {
       alive = false;
+      clearFrameCheck();
       videoEl.pause();
       videoEl.removeAttribute("src");
       root.textContent = "";
